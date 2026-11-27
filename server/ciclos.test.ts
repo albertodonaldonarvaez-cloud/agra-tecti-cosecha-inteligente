@@ -7,7 +7,7 @@
  * otro, y eso no se nota hasta que alguien compara dos cosechas.
  */
 import { describe, it, expect } from "vitest";
-import { resolverCiclo, finDeCiclo, rangosDeCiclo, cicloDeFecha, ventanaDeFinDeCosecha, cicloQueQuedaAtras, type CicloRango } from "../shared/ciclos";
+import { resolverCiclo, finDeCiclo, rangosDeCiclo, cicloDeFecha, ventanaDeFinDeCosecha, cicloQueQuedaAtras, revisarFechasDeCiclo, type CicloRango } from "../shared/ciclos";
 
 const HOY = "2026-09-08";
 
@@ -202,5 +202,27 @@ describe("fin de cosecha deducido", () => {
       ciclo: null,
       ventana: { desde: null, hasta: "2025-08-31" },
     });
+  });
+});
+
+describe("revisarFechasDeCiclo", () => {
+  const base = { startDate: "2026-09-01", harvestStartDate: null, harvestEndDate: null, endDate: null };
+
+  it("un ciclo recién abierto está bien", () => {
+    expect(revisarFechasDeCiclo(base)).toBeNull();
+  });
+
+  it("el fin no puede ir antes del inicio", () => {
+    expect(revisarFechasDeCiclo({ ...base, endDate: "2026-08-01" })).toMatch(/fin del ciclo/);
+  });
+
+  it("la cosecha no puede empezar antes que el ciclo", () => {
+    expect(revisarFechasDeCiclo({ ...base, harvestStartDate: "2026-08-15" })).toMatch(/inicio de cosecha/);
+  });
+
+  it("el fin de cosecha se compara contra el inicio de cosecha, o del ciclo si no hay", () => {
+    expect(revisarFechasDeCiclo({ ...base, harvestStartDate: "2027-01-10", harvestEndDate: "2027-01-05" })).toMatch(/fin de cosecha/);
+    expect(revisarFechasDeCiclo({ ...base, harvestEndDate: "2026-08-20" })).toMatch(/fin de cosecha/);
+    expect(revisarFechasDeCiclo({ ...base, harvestEndDate: "2027-03-01" })).toBeNull();
   });
 });

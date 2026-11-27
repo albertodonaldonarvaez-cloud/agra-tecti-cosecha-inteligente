@@ -100,7 +100,7 @@ export interface RangoCiclo {
 }
 
 /** Día anterior a una fecha "YYYY-MM-DD", sin que entre en juego ninguna zona horaria. */
-function diaAnterior(fecha: string): string {
+export function diaAnterior(fecha: string): string {
   const d = new Date(fecha + "T12:00:00Z");
   d.setUTCDate(d.getUTCDate() - 1);
   return d.toISOString().slice(0, 10);
@@ -220,4 +220,27 @@ export function cicloQueQuedaAtras<T extends CicloRango>(
 
   const fin = anterior.endDate && anterior.endDate < diaPrevio ? anterior.endDate : diaPrevio;
   return { ciclo: anterior, ventana: { desde: anterior.startDate, hasta: fin } };
+}
+
+/**
+ * Las fechas de un ciclo que no se pueden contradecir, o null si están bien.
+ *
+ * Es la misma revisión que hace cycles.update en el campo abierto; aquí vive
+ * para que los ciclos de invernadero no tengan su propia versión.
+ */
+export function revisarFechasDeCiclo(c: {
+  startDate: string | null;
+  harvestStartDate: string | null;
+  harvestEndDate: string | null;
+  endDate: string | null;
+}): string | null {
+  const pares: [string | null, string | null, string][] = [
+    [c.startDate, c.endDate, "El fin del ciclo no puede ser anterior a su inicio"],
+    [c.startDate, c.harvestStartDate, "El inicio de cosecha no puede ser anterior al inicio del ciclo"],
+    [c.harvestStartDate ?? c.startDate, c.harvestEndDate, "El fin de cosecha no puede ser anterior a su inicio"],
+  ];
+  for (const [desde, hasta, mensaje] of pares) {
+    if (desde && hasta && hasta < desde) return mensaje;
+  }
+  return null;
 }

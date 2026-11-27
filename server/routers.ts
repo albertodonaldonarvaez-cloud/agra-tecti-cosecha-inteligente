@@ -18,6 +18,10 @@ function todayMx(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
 }
 
+// Alcance de los ciclos del campo abierto: sus cifras no cuentan las cajas de
+// los invernaderos, que llevan sus propios ciclos (ver server/invernaderos.ts)
+const CAMPO = { soloCampo: true } as const;
+
 // Suma días a una fecha "YYYY-MM-DD" sin desfases de zona horaria
 function addDaysStr(dateStr: string, days: number): string {
   const d = new Date(dateStr + "T12:00:00");
@@ -614,6 +618,12 @@ export const appRouter = router({
     refreshParcel: protectedProcedure
       .input(z.object({ parcelId: z.number() }))
       .mutation(async ({ input }) => {
+        // Un invernadero no tiene telemetría: el techo no deja ver el cultivo
+        // y la consulta solo gastaría cuota de Sentinel
+        const { idsDeInvernaderos } = await import("./invernaderos");
+        if ((await idsDeInvernaderos()).has(input.parcelId)) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Los invernaderos no tienen telemetría satelital" });
+        }
         const { syncOneParcel } = await import("./satelliteAutoSync");
         return syncOneParcel(input.parcelId, { force: true });
       }),
@@ -958,10 +968,13 @@ export const appRouter = router({
 
     // Estadísticas agregadas para Dashboard (no descarga todas las cajas)
     // startDate/endDate opcionales para acotar a un ciclo de producción
+    // soloCampo: lo pide el Dashboard cuando se ve un ciclo del campo
+    // abierto, para que sus cifras no sumen la cosecha de los invernaderos.
+    // Sin él, todo se cuenta como siempre.
     dashboardStats: protectedProcedure
-      .input(z.object({ startDate: z.string().optional(), endDate: z.string().optional() }).optional())
+      .input(z.object({ startDate: z.string().optional(), endDate: z.string().optional(), soloCampo: z.boolean().optional() }).optional())
       .query(async ({ input }) => {
-        return await db.getDashboardStats(input?.startDate, input?.endDate);
+        return await db.getDashboardStats(input?.startDate, input?.endDate, input?.soloCampo ? CAMPO : undefined);
       }),
 
     // Datos diarios agregados para gráfica de evolución
@@ -970,16 +983,17 @@ export const appRouter = router({
         month: z.string().optional(),
         startDate: z.string().optional(),
         endDate: z.string().optional(),
+        soloCampo: z.boolean().optional(),
       }).optional())
       .query(async ({ input }) => {
-        return await db.getDailyChartData(input?.month, input?.startDate, input?.endDate);
+        return await db.getDailyChartData(input?.month, input?.startDate, input?.endDate, input?.soloCampo ? CAMPO : undefined);
       }),
 
     // Meses disponibles con datos de cosecha
     availableMonths: protectedProcedure
-      .input(z.object({ startDate: z.string().optional(), endDate: z.string().optional() }).optional())
+      .input(z.object({ startDate: z.string().optional(), endDate: z.string().optional(), soloCampo: z.boolean().optional() }).optional())
       .query(async ({ input }) => {
-        return await db.getAvailableMonths(input?.startDate, input?.endDate);
+        return await db.getAvailableMonths(input?.startDate, input?.endDate, input?.soloCampo ? CAMPO : undefined);
       }),
 
     // Datos de cosecha agrupados por día (para correlación clima-cosecha)
@@ -1388,12 +1402,18 @@ export const appRouter = router({
   }),
 
   parcels: router({
+    // Cada parcela dice si es invernadero. Es un campo agregado: lo demás
+    // llega exactamente igual que antes.
     list: protectedProcedure.query(async () => {
-      return await dbExt.getAllParcels();
+      const { idsDeInvernaderos } = await import("./invernaderos");
+      const [lista, invernaderos] = await Promise.all([dbExt.getAllParcels(), idsDeInvernaderos()]);
+      return lista.map((p) => ({ ...p, esInvernadero: invernaderos.has(p.id) }));
     }),
 
     listActive: protectedProcedure.query(async () => {
-      return await dbExt.getActiveParcels();
+      const { idsDeInvernaderos } = await import("./invernaderos");
+      const [lista, invernaderos] = await Promise.all([dbExt.getActiveParcels(), idsDeInvernaderos()]);
+      return lista.map((p) => ({ ...p, esInvernadero: invernaderos.has(p.id) }));
     }),
 
     getByCode: protectedProcedure
@@ -1408,14 +1428,22 @@ export const appRouter = router({
         name: z.string(),
         polygon: z.string().optional(),
         isActive: z.boolean().optional().default(true),
+        esInvernadero: z.boolean().optional(),
       }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
         await dbExt.upsertParcel({
           code: input.code,
           name: input.name,
-          polygon: input.polygon || null,
+          // Sin polígono no se manda la columna: si el código ya existía, el
+          // polígono que tenía se conserva en vez de borrarse
+          polygon: input.polygon || undefined,
           isActive: input.isActive,
         });
+        if (input.esInvernadero !== undefined) {
+          const parcela = await dbExt.getParcelByCode(input.code);
+          const { marcarInvernadero } = await import("./invernaderos");
+          if (parcela) await marcarInvernadero(parcela.id, input.esInvernadero, ctx.user?.id);
+        }
         return { success: true };
       }),
 
@@ -1423,17 +1451,55 @@ export const appRouter = router({
       .input(z.object({
         code: z.string(),
         name: z.string(),
-        polygon: z.string().optional(),
+        // undefined = no tocarlo. Antes el formulario mandaba solo nombre y
+        // estado, y el `|| null` de aquí borraba el polígono cargado por KML
+        // cada vez que alguien le corregía el nombre a una parcela.
+        polygon: z.string().nullable().optional(),
         isActive: z.boolean().optional(),
+        esInvernadero: z.boolean().optional(),
       }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
         await dbExt.upsertParcel({
           code: input.code,
           name: input.name,
-          polygon: input.polygon || null,
+          polygon: input.polygon === undefined ? undefined : input.polygon || null,
           isActive: input.isActive ?? true,
         });
+        if (input.esInvernadero !== undefined) {
+          const parcela = await dbExt.getParcelByCode(input.code);
+          const { marcarInvernadero } = await import("./invernaderos");
+          if (parcela) await marcarInvernadero(parcela.id, input.esInvernadero, ctx.user?.id);
+        }
         return { success: true };
+      }),
+
+    /**
+     * Guarda el polígono dibujado en el mapa (o lo quita con null).
+     *
+     * Se valida aquí con la misma regla que usa el dibujo: un anillo de al
+     * menos tres esquinas distintas, cerrado, en GeoJSON. Es lo que hace que
+     * la parcela o el invernadero cuente como zona: deja de salir como "sin
+     * polígono" en los errores de cajas y aparece en los mapas.
+     */
+    setPolygon: adminProcedure
+      .input(z.object({
+        code: z.string(),
+        anillo: z.array(z.array(z.number()).min(2).max(3)).max(2000).nullable(),
+      }))
+      .mutation(async ({ input }) => {
+        const parcela = await dbExt.getParcelByCode(input.code);
+        if (!parcela) throw new TRPCError({ code: "NOT_FOUND", message: "Parcela no encontrada" });
+        if (input.anillo === null) {
+          await dbExt.updateParcelPolygon(input.code, null);
+          return { success: true, areaM2: 0 };
+        }
+        const { poligonoDesdeAnillo, areaEnMetros } = await import("../shared/poligonos");
+        const poligono = poligonoDesdeAnillo(input.anillo);
+        if (!poligono) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "El polígono necesita al menos tres esquinas distintas" });
+        }
+        await dbExt.updateParcelPolygon(input.code, JSON.stringify(poligono));
+        return { success: true, areaM2: Math.round(areaEnMetros(poligono)) };
       }),
 
     toggleActive: adminProcedure
@@ -1449,7 +1515,12 @@ export const appRouter = router({
     delete: adminProcedure
       .input(z.object({ code: z.string() }))
       .mutation(async ({ input }) => {
+        const parcela = await dbExt.getParcelByCode(input.code);
         await dbExt.deleteParcel(input.code);
+        if (parcela) {
+          const { olvidarInvernadero } = await import("./invernaderos");
+          await olvidarInvernadero(parcela.id);
+        }
         return { success: true };
       }),
 
@@ -2429,7 +2500,7 @@ export const appRouter = router({
           // La cosecha del ciclo son las cajas entre su inicio y su cierre
           // (fin de cosecha si existe; si no, fin de ciclo; si sigue abierto, hasta hoy)
           const rangeEnd = c.harvestEndDate ?? c.endDate ?? undefined;
-          const stats = await db.getDashboardStats(c.startDate, rangeEnd);
+          const stats = await db.getDashboardStats(c.startDate, rangeEnd, CAMPO);
 
           // Fin de cosecha: el capturado a mano o, en un ciclo que ya terminó,
           // el día de la última caja antes de que arrancara el siguiente. Un
@@ -2437,7 +2508,7 @@ export const appRouter = router({
           let harvestEndDetected: string | null = c.harvestEndDate ?? null;
           if (!harvestEndDetected) {
             const ventana = ventanaDeFinDeCosecha(c.id, rangos, today);
-            if (ventana) harvestEndDetected = await db.ultimoDiaConCosecha(ventana);
+            if (ventana) harvestEndDetected = await db.ultimoDiaConCosecha(ventana, CAMPO);
           }
 
           return {
@@ -2528,7 +2599,7 @@ export const appRouter = router({
           selected.map(async (c) => {
             // Fin del rango: fin de cosecha, fin de ciclo, o hoy si sigue abierto
             const rangeEnd = c.harvestEndDate ?? c.endDate ?? today;
-            const stats = await db.getDashboardStats(c.startDate, c.harvestEndDate ?? c.endDate ?? undefined);
+            const stats = await db.getDashboardStats(c.startDate, c.harvestEndDate ?? c.endDate ?? undefined, CAMPO);
 
             // Inicio de cosecha: el capturado a mano o la primera caja del ciclo
             const harvestStart = c.harvestStartDate
@@ -2548,6 +2619,7 @@ export const appRouter = router({
                        SUM(CASE WHEN harvesterId NOT IN (98, 99) THEN weight ELSE 0 END) AS firstGrams
                   FROM boxes
                  WHERE archived = 0
+                   AND parcelCode NOT IN (SELECT p.code FROM greenhouses g JOIN parcels p ON p.id = g.parcelId)
                    AND DATE(submissionTime) >= ${harvestStart}
                    AND DATE(submissionTime) <= ${rangeEnd}
                  GROUP BY week
@@ -2576,6 +2648,7 @@ export const appRouter = router({
                        SUM(CASE WHEN harvesterId NOT IN (98, 99) THEN weight ELSE 0 END) AS firstGrams
                   FROM boxes
                  WHERE archived = 0
+                   AND parcelCode NOT IN (SELECT p.code FROM greenhouses g JOIN parcels p ON p.id = g.parcelId)
                    AND DATE(submissionTime) >= ${harvestStart}
                    AND DATE(submissionTime) <= ${rangeEnd}
                  GROUP BY month
@@ -2595,6 +2668,7 @@ export const appRouter = router({
                 SELECT parcelCode, COUNT(*) AS boxes, SUM(weight) AS grams
                   FROM boxes
                  WHERE archived = 0
+                   AND parcelCode NOT IN (SELECT p.code FROM greenhouses g JOIN parcels p ON p.id = g.parcelId)
                    AND parcelCode IS NOT NULL AND parcelCode <> ''
                    AND DATE(submissionTime) >= ${c.startDate}
                    AND DATE(submissionTime) <= ${rangeEnd}
@@ -2674,7 +2748,7 @@ export const appRouter = router({
           .select({ id: productionCycles.id, name: productionCycles.name, startDate: productionCycles.startDate, endDate: productionCycles.endDate })
           .from(productionCycles);
         const { ciclo, ventana } = cicloQueQuedaAtras(input.fecha, ciclos);
-        const dia = await db.ultimoDiaConCosecha(ventana);
+        const dia = await db.ultimoDiaConCosecha(ventana, CAMPO);
         return {
           dia,
           diasSinCosecha: dia
@@ -2704,7 +2778,7 @@ export const appRouter = router({
           .select({ id: productionCycles.id, name: productionCycles.name, startDate: productionCycles.startDate, endDate: productionCycles.endDate })
           .from(productionCycles);
         const atras = cicloQueQuedaAtras(input.startDate, todos);
-        const ultimaCosecha = await db.ultimoDiaConCosecha(atras.ventana);
+        const ultimaCosecha = await db.ultimoDiaConCosecha(atras.ventana, CAMPO);
 
         // Cerrar automáticamente los ciclos que sigan abiertos:
         // terminan el día anterior al inicio del nuevo
@@ -2797,6 +2871,69 @@ export const appRouter = router({
         if (!drizzle) throw new Error("Base de datos no disponible");
         await drizzle.delete(productionCycles).where(eq(productionCycles.id, input.id));
         return { success: true };
+      }),
+  }),
+
+  // ===== INVERNADEROS =====
+  // Parcelas marcadas como invernadero, con sus propios ciclos. Toda la lógica
+  // vive en server/invernaderos.ts; aquí solo se traducen sus errores.
+  invernaderos: router({
+    resumen: protectedProcedure.query(async () => {
+      const { resumenDeInvernaderos } = await import("./invernaderos");
+      return await resumenDeInvernaderos();
+    }),
+
+    ultimaCosechaAntesDe: protectedProcedure
+      .input(z.object({ parcelId: z.number(), fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }))
+      .query(async ({ input }) => {
+        const { ultimaCosechaAntesDe } = await import("./invernaderos");
+        try {
+          return await ultimaCosechaAntesDe(input.parcelId, input.fecha);
+        } catch (e: any) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: e?.message || "No se pudo consultar" });
+        }
+      }),
+
+    crearCiclo: adminProcedure
+      .input(z.object({
+        parcelId: z.number(),
+        name: z.string().min(1).max(255),
+        startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        notes: z.string().optional(),
+      }))
+      .mutation(async ({ input, ctx }) => {
+        const { crearCiclo } = await import("./invernaderos");
+        try {
+          return await crearCiclo(input, ctx.user!.id);
+        } catch (e: any) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: e?.message || "No se pudo crear el ciclo" });
+        }
+      }),
+
+    editarCiclo: adminProcedure
+      .input(z.object({
+        id: z.number(),
+        name: z.string().min(1).max(255).optional(),
+        startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        harvestStartDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+        harvestEndDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+        endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+        notes: z.string().nullable().optional(),
+      }))
+      .mutation(async ({ input }) => {
+        const { editarCiclo } = await import("./invernaderos");
+        try {
+          return await editarCiclo(input);
+        } catch (e: any) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: e?.message || "No se pudo actualizar el ciclo" });
+        }
+      }),
+
+    borrarCiclo: adminProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ input }) => {
+        const { borrarCiclo } = await import("./invernaderos");
+        return await borrarCiclo(input.id);
       }),
   }),
 

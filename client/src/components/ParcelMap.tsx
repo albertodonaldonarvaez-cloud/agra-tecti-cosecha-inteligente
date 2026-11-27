@@ -15,6 +15,8 @@ interface Parcel {
   code: string;
   name: string;
   coordinates: number[][][]; // [[[lon, lat], [lon, lat], ...]]
+  /** Se dibuja distinto para que no se confunda con una parcela de campo */
+  esInvernadero?: boolean;
 }
 
 interface ParcelMapProps {
@@ -79,14 +81,15 @@ export function ParcelMap({ parcels, height = "600px" }: ParcelMapProps) {
         feature.setStyle(
           new Style({
             fill: new Fill({
-              color: colors[index % colors.length],
+              color: parcel.esInvernadero ? 'rgba(8, 145, 178, 0.3)' : colors[index % colors.length],
             }),
             stroke: new Stroke({
-              color: '#16a34a',
+              color: parcel.esInvernadero ? '#0891b2' : '#16a34a',
               width: 2,
+              lineDash: parcel.esInvernadero ? [6, 4] : undefined,
             }),
             text: new Text({
-              text: parcel.name,
+              text: parcel.esInvernadero ? `🏠 ${parcel.name}` : parcel.name,
               font: 'bold 12px sans-serif',
               fill: new Fill({ color: '#000' }),
               stroke: new Stroke({ color: '#fff', width: 3 }),

@@ -272,8 +272,13 @@ export async function generateWeeklySummary(options?: { force?: boolean }): Prom
   // El ciclo arranca con la poda: una parcela sin poda registrada NO va
   // atrasada, sencillamente todavía no le toca. Se lo decimos explícito a la IA
   // porque de otro modo interpreta la ausencia de labores como retraso.
-  const activeParcels = await drizzle.select({ id: parcels.id, name: parcels.name })
-    .from(parcels).where(eq(parcels.isActive, true)).orderBy(asc(parcels.name));
+  // Los invernaderos se quedan fuera de la poda y del satélite: llevan su
+  // propio ciclo (van en su bloque más abajo) y no tienen telemetría
+  const { idsDeInvernaderos, resumenDeInvernaderos } = await import("./invernaderos");
+  const idsInvernadero = await idsDeInvernaderos();
+  const activeParcels = (await drizzle.select({ id: parcels.id, name: parcels.name })
+    .from(parcels).where(eq(parcels.isActive, true)).orderBy(asc(parcels.name)))
+    .filter((p) => !idsInvernadero.has(p.id));
 
   const podaByParcel = new Map<number, { date: string; status: string }>();
   if (cycleStart) {
@@ -388,17 +393,46 @@ export async function generateWeeklySummary(options?: { force?: boolean }): Prom
   }
 
   // ── 4. Cosecha de la semana ──
-  const harvestStats = await db.getDashboardStats(weekStart, weekEnd);
+  // Con invernaderos, la del campo abierto va sola y la de cada invernadero en
+  // su bloque: sumadas, la IA no podría decir de dónde salió la fruta
+  const hayInvernaderos = idsInvernadero.size > 0;
+  const harvestStats = await db.getDashboardStats(weekStart, weekEnd, hayInvernaderos ? { soloCampo: true } : undefined);
   const harvestLine = harvestStats && harvestStats.total > 0
-    ? `Cosecha de la semana: ${harvestStats.total} cajas, ${harvestStats.totalWeight.toFixed(0)}kg (${harvestStats.firstQualityPercent}% primera calidad).`
-    : "Sin cosecha registrada esta semana.";
+    ? `Cosecha de la semana${hayInvernaderos ? " en campo abierto" : ""}: ${harvestStats.total} cajas, ${harvestStats.totalWeight.toFixed(0)}kg (${harvestStats.firstQualityPercent}% primera calidad).`
+    : `Sin cosecha registrada esta semana${hayInvernaderos ? " en campo abierto" : ""}.`;
+
+  // ── 4.b Invernaderos, cada uno con su propio ciclo ──
+  const greenhouseLines: string[] = [];
+  if (hayInvernaderos) {
+    try {
+      for (const inv of await resumenDeInvernaderos()) {
+        if (!inv.isActive) continue;
+        const semana = await db.getDashboardStats(weekStart, weekEnd, { parcela: inv.code });
+        const ciclo = inv.ciclos.find((c) => c.id === inv.activeCycleId);
+        const cosechaSemana = semana && semana.total > 0
+          ? `${semana.total} cajas, ${semana.totalWeight.toFixed(0)}kg esta semana`
+          : "sin cosecha esta semana";
+        if (!ciclo) {
+          greenhouseLines.push(`- ${inv.name}: sin ciclo abierto; ${cosechaSemana}.`);
+          continue;
+        }
+        const dias = Math.round((new Date(today + "T12:00:00").getTime() - new Date(ciclo.startDate + "T12:00:00").getTime()) / 86400000);
+        const acumulado = ciclo.stats && ciclo.stats.total > 0
+          ? `; acumulado del ciclo ${ciclo.stats.total} cajas, ${ciclo.stats.totalWeight.toFixed(0)}kg`
+          : "; el ciclo aún no tiene cosecha";
+        greenhouseLines.push(`- ${inv.name}: ciclo "${ciclo.name}" desde el ${ciclo.startDate} (hace ${dias} días); ${cosechaSemana}${acumulado}.`);
+      }
+    } catch (e: any) {
+      console.error(`${TAG} Invernaderos no disponibles:`, e?.message);
+    }
+  }
 
   // ── 5. Etapa del ciclo activo (resuelto al inicio) ──
   let cycleLine = "Sin ciclo de producción registrado: el análisis toma toda la libreta.";
   let cyclePhase = "sin ciclo";
   if (activeCycle) {
     const daysSinceStart = Math.round((new Date(today + "T12:00:00").getTime() - new Date(activeCycle.startDate + "T12:00:00").getTime()) / 86400000);
-    const cycleStats = await db.getDashboardStats(activeCycle.startDate, activeCycle.harvestEndDate ?? activeCycle.endDate ?? undefined);
+    const cycleStats = await db.getDashboardStats(activeCycle.startDate, activeCycle.harvestEndDate ?? activeCycle.endDate ?? undefined, { soloCampo: true });
     if (activeCycle.harvestEndDate) cyclePhase = "post-cosecha";
     else if (cycleStats && cycleStats.total > 0) cyclePhase = "cosecha activa";
     else cyclePhase = "desarrollo vegetativo (pre-cosecha)";
@@ -466,7 +500,11 @@ ${parcelsWithActivityNames.size > 0 ? Array.from(parcelsWithActivityNames).join(
 
 COSECHA:
 ${harvestLine}
-
+${greenhouseLines.length > 0 ? `
+INVERNADEROS (cultivo protegido: cada uno lleva SU PROPIO ciclo, independiente del ciclo del campo abierto; no tienen datos satelitales, así que no hables de su NDVI):
+${greenhouseLines.join("\n")}
+Menciónalos en "Estado de las parcelas" por separado del campo abierto, con su propia etapa.
+` : ""}
 Escribe el panorama ejecutivo de la semana para el productor. Lo que tiene que cubrir:
 1) Cómo va el cultivo según la etapa fenológica del higo (considera los días desde la poda y la época del año).
 2) Qué se logró la semana pasada y qué quedó pendiente o atrasado (menciona parcelas por nombre). Recuerda: una parcela sin poda en este ciclo NO está atrasada, apenas va a comenzar.

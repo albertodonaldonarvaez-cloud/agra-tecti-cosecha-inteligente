@@ -535,10 +535,14 @@ export async function refreshStaleAnalyses(): Promise<{ analizadas: number; omit
   const drizzle = await getDb();
   if (!drizzle) return { analizadas: 0, omitidas: 0 };
 
-  const activas = await drizzle
+  const todas = await drizzle
     .select({ id: parcels.id, name: parcels.name })
     .from(parcels)
     .where(eq(parcels.isActive, true));
+  // El análisis diario se basa en el satélite, y los invernaderos no tienen
+  const { idsDeInvernaderos } = await import("./invernaderos");
+  const invernaderos = await idsDeInvernaderos();
+  const activas = todas.filter((p) => !invernaderos.has(p.id));
 
   let analizadas = 0;
   let omitidas = 0;

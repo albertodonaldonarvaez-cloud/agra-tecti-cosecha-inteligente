@@ -120,11 +120,15 @@ function HomeContent() {
   const selectedCycle = cycles.find((c) => c.id === selectedCycleId) ?? null;
 
   // Rango de fechas del ciclo seleccionado para acotar las estadísticas de cosecha
+  // soloCampo: el ciclo es del campo abierto, así que sus cifras no suman la
+  // cosecha de los invernaderos (llevan sus propios ciclos). Sin ciclo elegido
+  // se ve toda la huerta, como siempre.
   const cycleScope = useMemo(() => {
-    if (!selectedCycle) return {} as { startDate?: string; endDate?: string };
+    if (!selectedCycle) return {} as { startDate?: string; endDate?: string; soloCampo?: boolean };
     return {
       startDate: selectedCycle.startDate,
       endDate: selectedCycle.harvestEndDate ?? selectedCycle.endDate ?? undefined,
+      soloCampo: true,
     };
   }, [selectedCycle]);
 

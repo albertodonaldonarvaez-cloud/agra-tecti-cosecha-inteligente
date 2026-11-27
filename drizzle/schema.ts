@@ -526,6 +526,43 @@ export const productionCycles = mysqlTable("productionCycles", {
 export type ProductionCycle = typeof productionCycles.$inferSelect;
 export type InsertProductionCycle = typeof productionCycles.$inferInsert;
 
+// ===== INVERNADEROS =====
+// Un invernadero ES una parcela —con su código, su nombre y su polígono— para
+// que todo lo que ya trabaja con parcelas (cajas de Kobo y de la báscula,
+// libreta, notas, la app de campo, los reportes) lo reconozca sin cambiar nada.
+// Lo que lo hace distinto vive en estas tablas aparte, sin tocar `parcels`:
+//   · no tiene telemetría satelital: el techo no deja ver el cultivo;
+//   · lleva sus propios ciclos, independientes del ciclo del campo abierto.
+// Si esta fila no existe, la parcela es de campo abierto, como siempre.
+export const greenhouses = mysqlTable("greenhouses", {
+  id: int("id").autoincrement().primaryKey(),
+  parcelId: int("parcelId").notNull().unique(), // FK a parcels.id (1:1)
+  notes: text("notes"),
+  createdByUserId: int("createdByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type Greenhouse = typeof greenhouses.$inferSelect;
+
+// Los ciclos de cada invernadero. Misma forma que productionCycles a propósito:
+// la regla de fechas (shared/ciclos.ts) y la tarjeta de la pantalla son las
+// mismas, solo que cada invernadero tiene su propia fila de ciclos.
+export const greenhouseCycles = mysqlTable("greenhouseCycles", {
+  id: int("id").autoincrement().primaryKey(),
+  parcelId: int("parcelId").notNull(), // el invernadero (parcels.id)
+  name: varchar("name", { length: 255 }).notNull(),
+  startDate: date("startDate", { mode: "string" }).notNull(), // siembra, trasplante o poda
+  harvestStartDate: date("harvestStartDate", { mode: "string" }),
+  harvestEndDate: date("harvestEndDate", { mode: "string" }),
+  endDate: date("endDate", { mode: "string" }), // null = ciclo abierto
+  notes: text("notes"),
+  createdByUserId: int("createdByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type GreenhouseCycle = typeof greenhouseCycles.$inferSelect;
+
 // ===== LIBRETA DE CAMPO =====
 
 // Tabla principal de actividades de campo

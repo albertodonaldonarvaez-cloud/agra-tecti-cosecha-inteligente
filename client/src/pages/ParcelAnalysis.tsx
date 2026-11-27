@@ -14,7 +14,7 @@ import {
   ClipboardList, Bug, Droplets, AlertTriangle, Construction, Fence,
   FlaskConical, Mountain, PawPrint, FileText, Camera, CameraOff, Filter,
   Maximize2, Minimize2, Send, ExternalLink, UserPlus, MessageSquare, Users2, ZoomIn,
-  Satellite, Loader2, Info, Sparkles
+  Satellite, Loader2, Info, Sparkles, Warehouse
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LineChart, Line, ReferenceLine, ReferenceArea } from "recharts";
@@ -174,6 +174,7 @@ function ParcelAnalysisContent() {
   });
 
   const selectedParcel = parcels?.find((p: any) => p.id === selectedParcelId);
+  const esInvernadero = !!(selectedParcel as any)?.esInvernadero;
   const selectedMapping = odmMappings?.find((m: any) => m.parcelId === selectedParcelId);
   const selectedDetails = allDetails?.find((d: any) => d.parcelId === selectedParcelId);
 
@@ -238,8 +239,8 @@ function ParcelAnalysisContent() {
             {/* Nombre de parcela con selector desplegable */}
             <GlassCard className="p-3 md:p-4" hover={false}>
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-green-400 to-emerald-600 shadow">
-                  <MapPin className="h-5 w-5 text-white" />
+                <div className={`flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br shadow ${esInvernadero ? "from-cyan-400 to-sky-600" : "from-green-400 to-emerald-600"}`}>
+                  {esInvernadero ? <Warehouse className="h-5 w-5 text-white" /> : <MapPin className="h-5 w-5 text-white" />}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="relative">
@@ -255,7 +256,10 @@ function ParcelAnalysisContent() {
                     </select>
                     <ChevronDown className="absolute right-0 top-1/2 -translate-y-1/2 h-5 w-5 text-green-400 pointer-events-none" />
                   </div>
-                  <p className="text-xs text-green-500">Código: {selectedParcel.code}</p>
+                  <p className="text-xs text-green-500">
+                    Código: {selectedParcel.code}
+                    {esInvernadero && <span className="ml-2 font-medium text-cyan-600">· Invernadero</span>}
+                  </p>
                 </div>
                 {selectedMapping && (
                   <span className="ml-auto text-xs text-green-600 bg-green-50 px-2 py-1 rounded-full flex items-center gap-1 flex-shrink-0">
@@ -272,7 +276,8 @@ function ParcelAnalysisContent() {
                 { key: "details" as const, icon: TreePine, label: "Detalles de Parcela", shortLabel: "Detalles" },
                 { key: "harvest" as const, icon: Package, label: "Cosecha", shortLabel: "Cosecha" },
                 { key: "notes" as const, icon: ClipboardList, label: "Notas de Campo", shortLabel: "Notas" },
-                { key: "satellite" as const, icon: Satellite, label: "Telemetría Satelital", shortLabel: "Satélite" },
+                // Un invernadero no tiene telemetría: el techo no deja ver el cultivo
+                ...(esInvernadero ? [] : [{ key: "satellite" as const, icon: Satellite, label: "Telemetría Satelital", shortLabel: "Satélite" }]),
               ].map(({ key, icon: Icon, label, shortLabel }) => (
                 <button
                   key={key}
@@ -303,8 +308,14 @@ function ParcelAnalysisContent() {
             {activeTab === "notes" && (
               <FieldNotesMapTab key={`notes-${selectedParcel?.id}`} parcel={selectedParcel} mapping={selectedMapping} odmMappings={odmMappings || []} allParcels={parcels} onSelectParcel={(id: number) => setSelectedParcelId(id)} />
             )}
-            {activeTab === "satellite" && (
+            {activeTab === "satellite" && !esInvernadero && (
               <SatelliteTab key={`satellite-${selectedParcel?.id}`} parcel={selectedParcel} mapping={selectedMapping} />
+            )}
+            {activeTab === "satellite" && esInvernadero && (
+              <GlassCard className="p-6 text-center" hover={false}>
+                <Warehouse className="mx-auto mb-2 h-10 w-10 text-cyan-500" />
+                <p className="text-sm text-cyan-800">Los invernaderos no tienen telemetría satelital: el techo no deja ver el cultivo.</p>
+              </GlassCard>
             )}
           </>
         )}

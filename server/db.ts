@@ -195,7 +195,10 @@ export async function getCiclosDeCajas(): Promise<CicloDeCajas[]> {
  * condicionesDeCiclo, para que MySQL use el índice; y el día sale formateado
  * por MySQL, con el mismo criterio que DATE() en las gráficas.
  */
-export async function ultimoDiaConCosecha(ventana: VentanaDeCosecha): Promise<string | null> {
+export async function ultimoDiaConCosecha(
+  ventana: VentanaDeCosecha,
+  alcance?: AlcanceDeCosecha,
+): Promise<string | null> {
   const db = await getDb();
   if (!db) return null;
   const { sql } = await import("drizzle-orm");
@@ -207,9 +210,42 @@ export async function ultimoDiaConCosecha(ventana: VentanaDeCosecha): Promise<st
      WHERE ${boxes.archived} = 0
        AND ${boxes.submissionTime} < ${diaSiguiente(ventana.hasta) + " 00:00:00"}
        ${desde}
+       ${filtroDeAlcance(alcance, sql, sql`${boxes.parcelCode}`)}
   `);
   const fila = (resultado?.[0] as any[])?.[0];
   return fila?.dia ? String(fila.dia) : null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Campo abierto e invernaderos
+//
+// Un invernadero es una parcela más (ver la tabla greenhouses), así que sus
+// cajas entran a la tabla de cajas igual que todas. Lo que cambia es a qué
+// ciclo le cuentan: el ciclo del campo abierto no debe sumar la cosecha del
+// invernadero —que va a su propio ritmo— o el campo "empezaría a cosechar"
+// el día que el invernadero mande su primera caja.
+//
+// Sin alcance, todo se cuenta como siempre se contó: los totales generales de
+// la huerta siguen incluyendo todo.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface AlcanceDeCosecha {
+  /** Solo campo abierto: deja fuera las cajas de los invernaderos */
+  soloCampo?: boolean;
+  /** Solo las cajas de esta parcela (su código), p. ej. un invernadero */
+  parcela?: string;
+}
+
+/**
+ * La condición SQL de un alcance, lista para agregarse a un WHERE.
+ * `columna` es cómo se llama el código de parcela de la caja en esa consulta.
+ */
+function filtroDeAlcance(alcance: AlcanceDeCosecha | undefined, sql: any, columna: any): any {
+  if (alcance?.parcela) return sql` AND ${columna} = ${alcance.parcela}`;
+  if (alcance?.soloCampo) {
+    return sql` AND ${columna} NOT IN (SELECT p.code FROM greenhouses g JOIN parcels p ON p.id = g.parcelId)`;
+  }
+  return sql``;
 }
 
 /**
@@ -820,7 +856,7 @@ export async function updateBoxCode(id: number, newBoxCode: string) {
 
 // Estadísticas generales: totales, pesos, calidades
 // startDate/endDate opcionales ("YYYY-MM-DD") para acotar a un ciclo de producción
-export async function getDashboardStats(startDate?: string, endDate?: string) {
+export async function getDashboardStats(startDate?: string, endDate?: string, alcance?: AlcanceDeCosecha) {
   const db = await getDb();
   if (!db) return null;
 
@@ -847,7 +883,7 @@ export async function getDashboardStats(startDate?: string, endDate?: string) {
       MIN(submissionTime) as firstDate,
       MAX(submissionTime) as lastDate
     FROM boxes
-    WHERE archived = 0 ${dateFilter}
+    WHERE archived = 0 ${dateFilter} ${filtroDeAlcance(alcance, sql, sql`parcelCode`)}
   `);
   
   const row = (result[0] as unknown as any[])[0];
@@ -881,7 +917,7 @@ function toLocalDateString(value: string | Date): string {
 
 // Datos diarios agregados para gráfica de evolución (GROUP BY fecha)
 // rangeStart/rangeEnd opcionales ("YYYY-MM-DD") acotan a un ciclo; se combinan con el filtro de mes
-export async function getDailyChartData(month?: string, rangeStart?: string, rangeEnd?: string) {
+export async function getDailyChartData(month?: string, rangeStart?: string, rangeEnd?: string, alcance?: AlcanceDeCosecha) {
   const db = await getDb();
   if (!db) return [];
 
@@ -913,7 +949,7 @@ export async function getDailyChartData(month?: string, rangeStart?: string, ran
       SUM(weight) / 1000 as totalWeight,
       SUM(CASE WHEN harvesterId NOT IN (98, 99) THEN weight ELSE 0 END) / 1000 as firstQualityWeight
     FROM boxes 
-    WHERE archived = 0 ${dateFilter}
+    WHERE archived = 0 ${dateFilter} ${filtroDeAlcance(alcance, sql, sql`parcelCode`)}
     GROUP BY DATE(submissionTime)
     ORDER BY DATE(submissionTime) ASC
   `);
@@ -931,7 +967,7 @@ export async function getDailyChartData(month?: string, rangeStart?: string, ran
 
 // Obtener meses disponibles con datos de cosecha
 // startDate/endDate opcionales ("YYYY-MM-DD") acotan a un ciclo de producción
-export async function getAvailableMonths(startDate?: string, endDate?: string) {
+export async function getAvailableMonths(startDate?: string, endDate?: string, alcance?: AlcanceDeCosecha) {
   const db = await getDb();
   if (!db) return [];
 
@@ -948,7 +984,7 @@ export async function getAvailableMonths(startDate?: string, endDate?: string) {
   const result = await db.execute(sql`
     SELECT DISTINCT DATE_FORMAT(submissionTime, '%Y-%m') as month
     FROM boxes
-    WHERE archived = 0 ${dateFilter}
+    WHERE archived = 0 ${dateFilter} ${filtroDeAlcance(alcance, sql, sql`parcelCode`)}
     ORDER BY month DESC
   `);
   

@@ -32,14 +32,16 @@ export async function upsertParcel(parcel: InsertParcel) {
   await db.insert(parcels).values(parcel).onDuplicateKeyUpdate({
     set: {
       name: parcel.name,
-      polygon: parcel.polygon,
+      // Sin polígono en la llamada (undefined) se conserva el que ya tenía;
+      // solo un null explícito lo quita
+      ...(parcel.polygon !== undefined ? { polygon: parcel.polygon } : {}),
       isActive: parcel.isActive,
       updatedAt: new Date(),
     },
   });
 }
 
-export async function updateParcelPolygon(code: string, polygon: string) {
+export async function updateParcelPolygon(code: string, polygon: string | null) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   

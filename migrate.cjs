@@ -15,6 +15,39 @@ async function migrate() {
   try {
     conn = await mysql.createConnection(url);
 
+    // ── Invernaderos (0031) ──────────────────────────────────────
+    // Va primero y en su propio try a proposito: solo crea tablas nuevas (no
+    // toca ninguna existente), y la aplicacion las consulta al armar los
+    // ciclos. Si una migracion de mas abajo fallara, estas igual quedan; y si
+    // estas fallaran, no detienen a las demas.
+    try {
+      await conn.query(`CREATE TABLE IF NOT EXISTS greenhouses (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        parcelId INT NOT NULL,
+        notes TEXT NULL,
+        createdByUserId INT NULL,
+        createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY greenhouses_parcelId_unique (parcelId)
+      )`);
+      await conn.query(`CREATE TABLE IF NOT EXISTS greenhouseCycles (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        parcelId INT NOT NULL,
+        name VARCHAR(255) NOT NULL,
+        startDate DATE NOT NULL,
+        harvestStartDate DATE NULL,
+        harvestEndDate DATE NULL,
+        endDate DATE NULL,
+        notes TEXT NULL,
+        createdByUserId INT NULL,
+        createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_greenhouseCycles_parcel (parcelId)
+      )`);
+      console.log('[Migration] 0031 (invernaderos) OK');
+    } catch (err) {
+      console.error('[Migration] 0031 (invernaderos) fallo:', err.message);
+    }
+
     // Obtener columnas actuales de la tabla users con info de DEFAULT
     const [cols] = await conn.query(
       "SELECT COLUMN_NAME, COLUMN_DEFAULT, IS_NULLABLE, DATA_TYPE, COLUMN_TYPE, EXTRA FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' ORDER BY ORDINAL_POSITION"

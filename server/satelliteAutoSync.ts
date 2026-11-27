@@ -387,7 +387,11 @@ export async function runSatelliteSync(opts: { force?: boolean } = {}): Promise<
   const allParcels = await drizzle
     .select({ id: parcels.id, name: parcels.name, polygon: parcels.polygon })
     .from(parcels);
-  const withPolygon = allParcels.filter((p: any) => p.polygon);
+  // Los invernaderos se saltan: el techo no deja ver el cultivo y bajar sus
+  // imágenes solo gastaría cuota de Sentinel midiendo plástico
+  const { idsDeInvernaderos } = await import("./invernaderos");
+  const invernaderos = await idsDeInvernaderos();
+  const withPolygon = allParcels.filter((p: any) => p.polygon && !invernaderos.has(p.id));
   console.log(`${TAG} Revisando ${withPolygon.length} parcelas...`);
 
   let updated = 0;

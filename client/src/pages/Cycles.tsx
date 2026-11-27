@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "../../../server/routers";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { ProtectedPage } from "@/components/ProtectedPage";
 import { GlassCard } from "@/components/GlassCard";
@@ -7,7 +9,7 @@ import { APP_LOGO } from "@/const";
 import { toast } from "sonner";
 import {
   RefreshCcw, Plus, Scissors, Package, Scale, CheckCircle2, Calendar,
-  Edit3, Trash2, X, Save, Sprout, Sun, Moon, Flag, Info,
+  Edit3, Trash2, X, Save, Sprout, Sun, Moon, Flag, Info, Trees, Warehouse,
 } from "lucide-react";
 
 // Fecha local de México "YYYY-MM-DD"
@@ -45,6 +47,20 @@ interface EditForm {
   notes: string;
   /** Lo que se deduce de las cajas si el fin de cosecha se deja vacío */
   finDetectado: string | null;
+  /** El ciclo es de un invernadero: se guarda con su propio endpoint */
+  invernadero: boolean;
+}
+
+/** Lo que el modal de edición necesita de un ciclo, sea del campo o de un invernadero */
+interface CicloEditable {
+  id: number;
+  name: string;
+  startDate: string | null;
+  harvestStartDate: string | null;
+  harvestEndDate: string | null;
+  endDate: string | null;
+  notes: string | null;
+  harvestEndDetected?: string | null;
 }
 
 export default function Cycles() {
@@ -129,7 +145,7 @@ function CyclesContent() {
     setShowCreate(true);
   };
 
-  const openEdit = (c: NonNullable<typeof overview>["cycles"][number]) => {
+  const openEdit = (c: CicloEditable, invernadero = false) => {
     setEditForm({
       id: c.id,
       name: c.name,
@@ -139,14 +155,27 @@ function CyclesContent() {
       endDate: c.endDate ?? "",
       notes: c.notes ?? "",
       finDetectado: c.harvestEndDate ? null : c.harvestEndDetected ?? null,
+      invernadero,
     });
   };
+
+  // Los ciclos de invernadero se guardan aparte: son de su invernadero, no
+  // del campo abierto
+  const { data: invernaderos } = trpc.invernaderos.resumen.useQuery(undefined, { staleTime: 60_000 });
+  const editarCicloInvernadero = trpc.invernaderos.editarCiclo.useMutation({
+    onSuccess: () => {
+      toast.success("Ciclo actualizado");
+      setEditForm(null);
+      utils.invernaderos.resumen.invalidate();
+    },
+    onError: (e) => toast.error(`Error al actualizar: ${e.message}`),
+  });
 
   const saveEdit = () => {
     if (!editForm) return;
     if (!editForm.name.trim()) { toast.error("El nombre no puede quedar vacío"); return; }
     if (!editForm.startDate) { toast.error("El inicio del ciclo es obligatorio"); return; }
-    updateMutation.mutate({
+    const cambios = {
       id: editForm.id,
       name: editForm.name || undefined,
       startDate: editForm.startDate || undefined,
@@ -154,9 +183,12 @@ function CyclesContent() {
       harvestEndDate: editForm.harvestEndDate || null,
       endDate: editForm.endDate || null,
       notes: editForm.notes || null,
-    });
+    };
+    if (editForm.invernadero) editarCicloInvernadero.mutate(cambios);
+    else updateMutation.mutate(cambios);
   };
 
+  const hayInvernaderos = (invernaderos?.length ?? 0) > 0;
   const cycles = overview?.cycles ?? [];
   const activeCycle = cycles.find((c) => c.id === overview?.activeCycleId) ?? null;
   const pastCycles = cycles.filter((c) => c.id !== overview?.activeCycleId);
@@ -316,6 +348,16 @@ function CyclesContent() {
           </GlassCard>
         )}
 
+        {/* Con invernaderos, hay que decir de cuál cosecha son estas cifras */}
+        {hayInvernaderos && cycles.length > 0 && (
+          <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h2 className="flex items-center gap-2 text-lg font-bold text-green-900">
+              <Trees className="h-5 w-5 text-green-600" /> Campo abierto
+            </h2>
+            <p className="text-xs text-green-600">Las cifras de estos ciclos no incluyen la cosecha de los invernaderos.</p>
+          </div>
+        )}
+
         {/* Ciclo activo */}
         {activeCycle && (
           <CycleCard
@@ -369,6 +411,14 @@ function CyclesContent() {
             </div>
           </>
         )}
+
+        {/* Invernaderos: cada uno con sus propios ciclos */}
+        <SeccionInvernaderos
+          invernaderos={invernaderos ?? []}
+          isAdmin={isAdmin}
+          today={today}
+          onEdit={(c) => openEdit(c, true)}
+        />
 
         {/* Modal de edición */}
         {editForm && (
@@ -460,7 +510,7 @@ function CyclesContent() {
               <div className="mt-5 flex gap-3">
                 <button
                   onClick={saveEdit}
-                  disabled={updateMutation.isPending}
+                  disabled={updateMutation.isPending || editarCicloInvernadero.isPending}
                   className="flex items-center gap-2 rounded-full bg-green-600 px-5 py-2.5 font-medium text-white shadow transition hover:bg-green-700 disabled:opacity-50"
                 >
                   <Save className="h-4 w-4" /> Guardar
@@ -475,6 +525,251 @@ function CyclesContent() {
             </div>
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+// ===== Invernaderos =====
+type ResumenInvernaderos = inferRouterOutputs<AppRouter>["invernaderos"]["resumen"];
+type InvernaderoConCiclos = ResumenInvernaderos[number];
+
+/**
+ * Los ciclos de cada invernadero, con la misma tarjeta que los del campo.
+ *
+ * Cada invernadero va a su ritmo —se siembra o se poda en otra fecha— así que
+ * abrir un ciclo aquí cierra solo el anterior de ESE invernadero, nunca el del
+ * campo ni el de otro invernadero.
+ */
+function SeccionInvernaderos({ invernaderos, isAdmin, today, onEdit }: {
+  invernaderos: ResumenInvernaderos;
+  isAdmin: boolean;
+  today: string;
+  onEdit: (c: CicloEditable) => void;
+}) {
+  const utils = trpc.useUtils();
+  const [creandoEn, setCreandoEn] = useState<number | null>(null);
+  const [nombre, setNombre] = useState("");
+  const [inicio, setInicio] = useState(today);
+  const [notas, setNotas] = useState("");
+
+  const recargar = () => utils.invernaderos.resumen.invalidate();
+
+  const fechaValida = /^\d{4}-\d{2}-\d{2}$/.test(inicio);
+  const { data: previa, isFetching: buscando } = trpc.invernaderos.ultimaCosechaAntesDe.useQuery(
+    { parcelId: creandoEn ?? 0, fecha: inicio },
+    { enabled: creandoEn !== null && fechaValida, staleTime: 60_000 }
+  );
+
+  const crear = trpc.invernaderos.crearCiclo.useMutation({
+    onSuccess: (data) => {
+      const cerrado = data.closedPrevious > 0 ? " Se cerró el ciclo anterior." : "";
+      const ultima = data.ultimaCosecha ? ` Última cosecha: ${formatDate(data.ultimaCosecha.dia)}.` : "";
+      toast.success(`Ciclo del invernadero creado.${cerrado}${ultima}`);
+      setCreandoEn(null);
+      setNombre("");
+      setNotas("");
+      recargar();
+    },
+    onError: (e) => toast.error(`Error al crear ciclo: ${e.message}`),
+  });
+  const editar = trpc.invernaderos.editarCiclo.useMutation({
+    onSuccess: () => { toast.success("Ciclo actualizado"); recargar(); },
+    onError: (e) => toast.error(`Error al actualizar: ${e.message}`),
+  });
+  const borrar = trpc.invernaderos.borrarCiclo.useMutation({
+    onSuccess: () => { toast.success("Ciclo eliminado"); recargar(); },
+    onError: (e) => toast.error(`Error al eliminar: ${e.message}`),
+  });
+
+  if (invernaderos.length === 0) {
+    // Solo una pista para el admin: a los demás no les sirve de nada
+    return isAdmin ? (
+      <p className="mt-8 flex items-center gap-2 text-xs text-gray-500">
+        <Warehouse className="h-4 w-4 text-cyan-600" />
+        ¿Tienes un invernadero? Regístralo en Parcelas → «Nuevo Invernadero» y aquí podrás llevar sus propios ciclos.
+      </p>
+    ) : null;
+  }
+
+  const abrirFormulario = (inv: InvernaderoConCiclos) => {
+    setCreandoEn(inv.parcelId);
+    setInicio(today);
+    setNombre("");
+    setNotas("");
+  };
+
+  return (
+    <div className="mt-10">
+      <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 className="flex items-center gap-2 text-lg font-bold text-cyan-900">
+          <Warehouse className="h-5 w-5 text-cyan-600" /> Invernaderos
+        </h2>
+        <p className="text-xs text-cyan-700">Cada invernadero lleva sus propios ciclos, separados del campo abierto.</p>
+      </div>
+
+      <div className="space-y-6">
+        {invernaderos.map((inv) => {
+          const activo = inv.ciclos.find((c) => c.id === inv.activeCycleId) ?? null;
+          const anteriores = inv.ciclos.filter((c) => c.id !== inv.activeCycleId);
+          const sugerido = `${inv.name} ${inicio.slice(0, 4)}`;
+
+          return (
+            <div key={inv.parcelId} className="rounded-3xl border border-cyan-200/70 bg-cyan-50/30 p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="flex items-center gap-2 text-base font-bold text-cyan-900">
+                    {inv.name}
+                    <span className="text-xs font-normal text-cyan-600">({inv.code})</span>
+                    {!inv.isActive && <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-500">Inactivo</span>}
+                  </h3>
+                  {!inv.tienePoligono && (
+                    <p className="text-xs text-amber-700">Sin polígono: márcalo en Parcelas para que cuente como zona.</p>
+                  )}
+                </div>
+                {isAdmin && creandoEn !== inv.parcelId && (
+                  <button
+                    onClick={() => abrirFormulario(inv)}
+                    className="flex items-center gap-1.5 rounded-full bg-cyan-600 px-4 py-2 text-sm font-medium text-white shadow transition hover:bg-cyan-700"
+                  >
+                    <Plus className="h-4 w-4" /> Nuevo ciclo
+                  </button>
+                )}
+              </div>
+
+              {creandoEn === inv.parcelId && (
+                <GlassCard className="mb-4 p-4" hover={false}>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-sm font-medium text-cyan-900">Nombre del ciclo</label>
+                      <input
+                        type="text"
+                        value={nombre}
+                        onChange={(e) => setNombre(e.target.value)}
+                        placeholder={sugerido}
+                        className="w-full rounded-xl border border-cyan-200 bg-white/70 px-4 py-2.5 outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-sm font-medium text-cyan-900">Inicio (siembra, trasplante o poda)</label>
+                      <input
+                        type="date"
+                        value={inicio}
+                        onChange={(e) => setInicio(e.target.value)}
+                        className="w-full rounded-xl border border-cyan-200 bg-white/70 px-4 py-2.5 outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-sm font-medium text-cyan-900">Notas (opcional)</label>
+                      <textarea
+                        value={notas}
+                        onChange={(e) => setNotas(e.target.value)}
+                        rows={2}
+                        className="w-full rounded-xl border border-cyan-200 bg-white/70 px-4 py-2.5 outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                  </div>
+
+                  {/* La última caja de ESTE invernadero antes del arranque */}
+                  {fechaValida && (
+                    <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                      <Flag className="mt-0.5 h-4 w-4 shrink-0" />
+                      {buscando && !previa ? (
+                        <span>Buscando la última cosecha del invernadero…</span>
+                      ) : previa?.dia ? (
+                        <span>
+                          Último día de cosecha antes del inicio: <strong>{formatDate(previa.dia)}</strong>
+                          {previa.ciclo ? <> en <strong>{previa.ciclo.name}</strong></> : null}
+                          {previa.diasSinCosecha != null && previa.diasSinCosecha > 1 ? ` (${previa.diasSinCosecha} días antes)` : ""}.
+                          {previa.cierre ? ` Ese ciclo se cerrará el ${formatDate(previa.cierre)}.` : ""}
+                        </span>
+                      ) : (
+                        <span>
+                          Este invernadero no tiene cajas registradas antes del {formatDate(inicio)}.
+                          {previa?.cierre ? ` El ciclo abierto se cerrará el ${formatDate(previa.cierre)}.` : ""}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="mt-3 flex gap-3">
+                    <button
+                      onClick={() => {
+                        if (!fechaValida) { toast.error("Indica la fecha de inicio"); return; }
+                        crear.mutate({
+                          parcelId: inv.parcelId,
+                          name: nombre.trim() || sugerido,
+                          startDate: inicio,
+                          notes: notas.trim() || undefined,
+                        });
+                      }}
+                      disabled={crear.isPending}
+                      className="flex items-center gap-2 rounded-full bg-cyan-600 px-5 py-2.5 font-medium text-white shadow transition hover:bg-cyan-700 disabled:opacity-50"
+                    >
+                      <Save className="h-4 w-4" /> Crear ciclo
+                    </button>
+                    <button
+                      onClick={() => setCreandoEn(null)}
+                      className="rounded-full border border-gray-300 px-5 py-2.5 font-medium text-gray-600 transition hover:bg-gray-50"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </GlassCard>
+              )}
+
+              {inv.ciclos.length === 0 && creandoEn !== inv.parcelId && (
+                <p className="text-sm text-cyan-700">
+                  Todavía no tiene ciclos. {isAdmin ? "Abre el primero con «Nuevo ciclo»." : "Pide a un administrador que registre el primero."}
+                </p>
+              )}
+
+              <div className="space-y-4">
+                {activo && (
+                  <CycleCard
+                    cycle={activo}
+                    today={today}
+                    isAdmin={isAdmin}
+                    highlight
+                    onEdit={() => onEdit(activo)}
+                    onEndHarvest={() => {
+                      const ultima = activo.stats?.lastDate ?? today;
+                      if (confirm(`¿Finalizar la cosecha de "${activo.name}"? Quedará con fecha ${formatDate(ultima)}, el día de la última caja de este invernadero.`)) {
+                        editar.mutate({ id: activo.id, harvestEndDate: ultima });
+                      }
+                    }}
+                    onCloseCycle={() =>
+                      editar.mutate({
+                        id: activo.id,
+                        endDate: today,
+                        harvestEndDate: activo.harvestEndDate ?? activo.stats?.lastDate ?? null,
+                      })
+                    }
+                    onDelete={() => {
+                      if (confirm(`¿Eliminar el ciclo "${activo.name}"? Las cajas y actividades NO se borran.`)) {
+                        borrar.mutate({ id: activo.id });
+                      }
+                    }}
+                  />
+                )}
+                {anteriores.map((c) => (
+                  <CycleCard
+                    key={c.id}
+                    cycle={c}
+                    today={today}
+                    isAdmin={isAdmin}
+                    onEdit={() => onEdit(c)}
+                    onDelete={() => {
+                      if (confirm(`¿Eliminar el ciclo "${c.name}"? Las cajas y actividades NO se borran.`)) {
+                        borrar.mutate({ id: c.id });
+                      }
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
