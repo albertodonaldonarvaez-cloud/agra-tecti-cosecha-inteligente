@@ -44,8 +44,33 @@ async function migrate() {
         INDEX idx_greenhouseCycles_parcel (parcelId)
       )`);
       console.log('[Migration] 0031 (invernaderos) OK');
+
+      // ── Ficha y aforo del invernadero (0032) ──
+      // Solo columnas nulas sobre las tablas de la 0031; van aqui, en el mismo
+      // bloque aislado, porque el codigo de invernaderos las lee con select().
+      const agregarSiFalta = async (tabla, columna, ddl) => {
+        const [hay] = await conn.query(
+          "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
+          [tabla, columna]
+        );
+        if (hay.length === 0) {
+          await conn.query(ddl);
+          console.log(`[Migration] + ADDED ${tabla}.${columna}`);
+        }
+      };
+      await agregarSiFalta('greenhouses', 'plantingType', "ALTER TABLE greenhouses ADD COLUMN plantingType VARCHAR(32) NULL");
+      await agregarSiFalta('greenhouses', 'potLiters', "ALTER TABLE greenhouses ADD COLUMN potLiters INT NULL");
+      await agregarSiFalta('greenhouses', 'substrate', "ALTER TABLE greenhouses ADD COLUMN substrate VARCHAR(128) NULL");
+      await agregarSiFalta('greenhouses', 'structureType', "ALTER TABLE greenhouses ADD COLUMN structureType VARCHAR(64) NULL");
+      await agregarSiFalta('greenhouses', 'irrigationType', "ALTER TABLE greenhouses ADD COLUMN irrigationType VARCHAR(64) NULL");
+      await agregarSiFalta('greenhouses', 'targetKgPerPlant', "ALTER TABLE greenhouses ADD COLUMN targetKgPerPlant VARCHAR(16) NULL");
+      await agregarSiFalta('greenhouses', 'expectedHarvestWeeks', "ALTER TABLE greenhouses ADD COLUMN expectedHarvestWeeks INT NULL");
+      await agregarSiFalta('greenhouseCycles', 'aforoDate', "ALTER TABLE greenhouseCycles ADD COLUMN aforoDate DATE NULL");
+      await agregarSiFalta('greenhouseCycles', 'aforoFruitsPerPlant', "ALTER TABLE greenhouseCycles ADD COLUMN aforoFruitsPerPlant VARCHAR(16) NULL");
+      await agregarSiFalta('greenhouseCycles', 'aforoFruitWeightG', "ALTER TABLE greenhouseCycles ADD COLUMN aforoFruitWeightG VARCHAR(16) NULL");
+      console.log('[Migration] 0032 (ficha y aforo de invernadero) OK');
     } catch (err) {
-      console.error('[Migration] 0031 (invernaderos) fallo:', err.message);
+      console.error('[Migration] 0031/0032 (invernaderos) fallo:', err.message);
     }
 
     // Obtener columnas actuales de la tabla users con info de DEFAULT
@@ -85,6 +110,8 @@ async function migrate() {
       { col: 'canViewLabels', sql: "ALTER TABLE users ADD COLUMN canViewLabels BOOLEAN NOT NULL DEFAULT FALSE" },
       { col: 'canViewCycles', sql: "ALTER TABLE users ADD COLUMN canViewCycles BOOLEAN NOT NULL DEFAULT TRUE" },
       { col: 'canViewReports', sql: "ALTER TABLE users ADD COLUMN canViewReports BOOLEAN NOT NULL DEFAULT TRUE" },
+      // Apartado de invernaderos (0032). Encendido: esas labores ya se veian en la libreta.
+      { col: 'canViewGreenhouse', sql: "ALTER TABLE users ADD COLUMN canViewGreenhouse BOOLEAN NOT NULL DEFAULT TRUE" },
       // Bascula (0027). Pesar se apaga por omision; para imprimir se reutiliza canViewLabels.
       { col: 'canWeighBoxes', sql: "ALTER TABLE users ADD COLUMN canWeighBoxes BOOLEAN NOT NULL DEFAULT FALSE" },
       // Apagar una bascula perdida sin borrar al usuario ni perder su rastro.

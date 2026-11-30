@@ -35,6 +35,10 @@ const Collaborators = lazy(() => import("./pages/Collaborators"));
 const Reports = lazy(() => import("./pages/Reports"));
 const LabelPrinter = lazy(() => import("./pages/LabelPrinter"));
 const Cycles = lazy(() => import("./pages/Cycles"));
+// El apartado de invernaderos reutiliza la libreta y las notas con su ámbito
+const GreenhouseAnalysis = lazy(() => import("./pages/GreenhouseAnalysis"));
+const GreenhouseNotebook = lazy(() => import("./pages/FieldNotebook").then((m) => ({ default: m.LibretaDeInvernadero })));
+const GreenhouseNotes = lazy(() => import("./pages/FieldNotes").then((m) => ({ default: m.NotasDeInvernadero })));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 // Componente de carga para Suspense
@@ -86,6 +90,9 @@ function Router() {
           <Route path="/field-notebook" component={FieldNotebook} />
           <Route path="/warehouse" component={Warehouse} />
           <Route path="/field-notes" component={FieldNotes} />
+          <Route path="/greenhouse" component={GreenhouseAnalysis} />
+          <Route path="/greenhouse/notebook" component={GreenhouseNotebook} />
+          <Route path="/greenhouse/notes" component={GreenhouseNotes} />
           <Route path="/collaborators" component={Collaborators} />
           <Route path="/reports" component={Reports} />
           <Route path="/labels" component={LabelPrinter} />

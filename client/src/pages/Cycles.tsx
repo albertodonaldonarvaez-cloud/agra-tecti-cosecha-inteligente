@@ -9,7 +9,7 @@ import { APP_LOGO } from "@/const";
 import { toast } from "sonner";
 import {
   RefreshCcw, Plus, Scissors, Package, Scale, CheckCircle2, Calendar,
-  Edit3, Trash2, X, Save, Sprout, Sun, Moon, Flag, Info, Trees, Warehouse,
+  Edit3, Trash2, X, Save, Sprout, Sun, Moon, Flag, Info, Trees, TentTree,
 } from "lucide-react";
 
 // Fecha local de México "YYYY-MM-DD"
@@ -586,7 +586,7 @@ function SeccionInvernaderos({ invernaderos, isAdmin, today, onEdit }: {
     // Solo una pista para el admin: a los demás no les sirve de nada
     return isAdmin ? (
       <p className="mt-8 flex items-center gap-2 text-xs text-gray-500">
-        <Warehouse className="h-4 w-4 text-cyan-600" />
+        <TentTree className="h-4 w-4 text-cyan-600" />
         ¿Tienes un invernadero? Regístralo en Parcelas → «Nuevo Invernadero» y aquí podrás llevar sus propios ciclos.
       </p>
     ) : null;
@@ -603,7 +603,7 @@ function SeccionInvernaderos({ invernaderos, isAdmin, today, onEdit }: {
     <div className="mt-10">
       <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 className="flex items-center gap-2 text-lg font-bold text-cyan-900">
-          <Warehouse className="h-5 w-5 text-cyan-600" /> Invernaderos
+          <TentTree className="h-5 w-5 text-cyan-600" /> Invernaderos
         </h2>
         <p className="text-xs text-cyan-700">Cada invernadero lleva sus propios ciclos, separados del campo abierto.</p>
       </div>

@@ -9,7 +9,7 @@ import * as dbExt from "./db_extended";
 import * as webodm from "./webodmService";
 import { getDb } from "./db";
 import { users, boxes, harvesters, parcels, parcelDetails, parcelAiAnalysis, crops, cropVarieties, productionCycles, fieldActivities, fieldActivityParcels, fieldActivityProducts, fieldActivityTools, fieldActivityPhotos, fieldActivityWorkSessions, warehouseSuppliers, warehouseProducts, warehouseTools, warehouseProductMovements, warehouseToolAssignments, fieldNotes, fieldNotePhotos, telegramLinkCodes, collaborators, collaboratorRoles, collaboratorLinkCodes, fieldActivityAssignments, labelPrintHistory, weeklySummaries, appReleases, userActivityLogs, ACTIVITY_ACTIONS, PRODUCT_UNITS } from "../drizzle/schema";
-import { eq, desc, asc, and, gte, lte, inArray, isNull, isNotNull, sql } from "drizzle-orm";
+import { eq, desc, asc, and, or, gte, lte, inArray, notInArray, isNull, isNotNull, sql } from "drizzle-orm";
 import { autoriaDe, cuentasPorId } from "./autoriaLibreta";
 import { cicloQueQuedaAtras, rangosDeCiclo, ventanaDeFinDeCosecha } from "../shared/ciclos";
 
@@ -21,6 +21,20 @@ function todayMx(): string {
 // Alcance de los ciclos del campo abierto: sus cifras no cuentan las cajas de
 // los invernaderos, que llevan sus propios ciclos (ver server/invernaderos.ts)
 const CAMPO = { soloCampo: true } as const;
+
+/**
+ * Qué notas son de un ámbito, por la parcela donde se levantaron.
+ * false = ninguna (se pidieron las de invernadero y no hay invernaderos);
+ * null = todas (se pidieron las de campo y no hay invernaderos).
+ */
+async function condicionDeAmbitoDeNotas(ambito: "campo" | "invernadero"): Promise<any | null | false> {
+  const { idsDeInvernaderos } = await import("./invernaderos");
+  const ids = Array.from(await idsDeInvernaderos());
+  if (ids.length === 0) return ambito === "invernadero" ? false : null;
+  return ambito === "invernadero"
+    ? inArray(fieldNotes.parcelId, ids)
+    : or(isNull(fieldNotes.parcelId), notInArray(fieldNotes.parcelId, ids));
+}
 
 // Suma días a una fecha "YYYY-MM-DD" sin desfases de zona horaria
 function addDaysStr(dateStr: string, days: number): string {
@@ -2935,6 +2949,84 @@ export const appRouter = router({
         const { borrarCiclo } = await import("./invernaderos");
         return await borrarCiclo(input.id);
       }),
+
+    // Ficha, cosecha, perspectiva, labores y notas de un invernadero
+    analisis: protectedProcedure
+      .input(z.object({ parcelId: z.number() }))
+      .query(async ({ input }) => {
+        const { analisisDeInvernadero } = await import("./invernaderos");
+        try {
+          return await analisisDeInvernadero(input.parcelId);
+        } catch (e: any) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: e?.message || "No se pudo armar el análisis" });
+        }
+      }),
+
+    guardarFicha: adminProcedure
+      .input(z.object({
+        parcelId: z.number(),
+        plantingType: z.string().max(32).nullable().optional(),
+        potLiters: z.number().int().min(0).max(10000).nullable().optional(),
+        substrate: z.string().max(128).nullable().optional(),
+        structureType: z.string().max(64).nullable().optional(),
+        irrigationType: z.string().max(64).nullable().optional(),
+        targetKgPerPlant: z.number().min(0).max(1000).nullable().optional(),
+        expectedHarvestWeeks: z.number().int().min(0).max(104).nullable().optional(),
+        totalTrees: z.number().int().min(0).nullable().optional(),
+        productiveTrees: z.number().int().min(0).nullable().optional(),
+        newTrees: z.number().int().min(0).nullable().optional(),
+        cropId: z.number().nullable().optional(),
+        varietyId: z.number().nullable().optional(),
+        establishedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+      }))
+      .mutation(async ({ input }) => {
+        const { guardarFicha } = await import("./invernaderos");
+        const { parcelId, targetKgPerPlant, ...resto } = input;
+        try {
+          return await guardarFicha(parcelId, {
+            ...resto,
+            targetKgPerPlant: targetKgPerPlant === undefined ? undefined : targetKgPerPlant === null ? null : String(targetKgPerPlant),
+          });
+        } catch (e: any) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: e?.message || "No se pudo guardar la ficha" });
+        }
+      }),
+
+    // El conteo de frutos de muestra (aforo) del ciclo. Lo puede capturar
+    // quien tenga acceso al invernadero: es trabajo de campo, no de admin.
+    guardarAforo: protectedProcedure
+      .input(z.object({
+        cycleId: z.number(),
+        fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+        frutosPorPlanta: z.number().min(0).max(10000).nullable(),
+        pesoFrutoG: z.number().min(0).max(5000).nullable(),
+      }))
+      .mutation(async ({ input, ctx }) => {
+        if (ctx.user?.role !== "admin" && !(ctx.user as any)?.canViewGreenhouse) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "No tienes acceso a los invernaderos" });
+        }
+        const { guardarAforo } = await import("./invernaderos");
+        try {
+          return await guardarAforo(input);
+        } catch (e: any) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: e?.message || "No se pudo guardar el conteo" });
+        }
+      }),
+
+    // La perspectiva redactada por la IA. Es a pedido: cuesta una consulta
+    perspectivaIA: protectedProcedure
+      .input(z.object({ parcelId: z.number(), forzar: z.boolean().optional() }))
+      .mutation(async ({ input, ctx }) => {
+        if (ctx.user?.role !== "admin" && !(ctx.user as any)?.canViewGreenhouse) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "No tienes acceso a los invernaderos" });
+        }
+        const { perspectivaConIA } = await import("./invernaderos");
+        try {
+          return await perspectivaConIA(input.parcelId, { forzar: input.forzar });
+        } catch (e: any) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: e?.message || "La IA no respondió" });
+        }
+      }),
   }),
 
   // ===== RESUMEN SEMANAL CON IA =====
@@ -3046,6 +3138,9 @@ export const appRouter = router({
         // Cuenta que registró la actividad, y si se capturó desde la app o la web
         createdByUserId: z.number().optional(),
         origen: z.enum(["app", "web"]).optional(),
+        // campo = la libreta de campo (sin las labores de invernadero);
+        // invernadero = solo las de invernadero. Sin él, todas, como antes.
+        ambito: z.enum(["campo", "invernadero"]).optional(),
       }).optional())
       .query(async ({ input }) => {
         const drizzle = await getDb();
@@ -3063,7 +3158,15 @@ export const appRouter = router({
         if (filters.length > 0) {
           query = query.where(and(...filters)) as any;
         }
-        const activities = await query;
+        let activities = await query;
+
+        // Se filtra ANTES de enriquecer: cada actividad cuesta seis consultas
+        // más y no tiene caso pagarlas por las del otro ámbito
+        if (input?.ambito) {
+          const { actividadesPorAmbito, actividadEnAmbito } = await import("./invernaderos");
+          const porAmbito = await actividadesPorAmbito();
+          activities = activities.filter((a: any) => actividadEnAmbito(a.id, input.ambito!, porAmbito));
+        }
 
         // Las cuentas que registraron, en una sola consulta para todas las filas
         const cuentas = await cuentasPorId(drizzle, activities.map((a: any) => a.createdByUserId));
@@ -3147,18 +3250,40 @@ export const appRouter = router({
     // Cuentas que han registrado actividades, para el filtro de la pantalla.
     // Sale de las actividades y no de la lista de usuarios: así lo puede ver
     // quien no es admin, y no aparecen cuentas que nunca capturaron nada.
-    cuentasQueRegistran: protectedProcedure.query(async () => {
+    cuentasQueRegistran: protectedProcedure
+      .input(z.object({ ambito: z.enum(["campo", "invernadero"]).optional() }).optional())
+      .query(async ({ input }) => {
       const drizzle = await getDb();
       if (!drizzle) return [];
 
-      const conteos = await drizzle
-        .select({
-          userId: fieldActivities.createdByUserId,
-          total: sql<number>`COUNT(*)`,
-          desdeApp: sql<number>`SUM(CASE WHEN ${fieldActivities.clientUuid} IS NOT NULL THEN 1 ELSE 0 END)`,
-        })
-        .from(fieldActivities)
-        .groupBy(fieldActivities.createdByUserId);
+      let conteos: { userId: number | null; total: number; desdeApp: number }[];
+      if (input?.ambito) {
+        // Con ámbito se cuenta aquí: la regla de qué labor es de invernadero
+        // vive en invernaderos.ts y no tiene caso repetirla en SQL
+        const { actividadesPorAmbito, actividadEnAmbito } = await import("./invernaderos");
+        const porAmbito = await actividadesPorAmbito();
+        const filas = await drizzle
+          .select({ id: fieldActivities.id, userId: fieldActivities.createdByUserId, clientUuid: fieldActivities.clientUuid })
+          .from(fieldActivities);
+        const porCuenta = new Map<number | null, { userId: number | null; total: number; desdeApp: number }>();
+        for (const f of filas) {
+          if (!actividadEnAmbito(f.id, input.ambito, porAmbito)) continue;
+          const c = porCuenta.get(f.userId) ?? { userId: f.userId, total: 0, desdeApp: 0 };
+          c.total++;
+          if (f.clientUuid) c.desdeApp++;
+          porCuenta.set(f.userId, c);
+        }
+        conteos = Array.from(porCuenta.values());
+      } else {
+        conteos = await drizzle
+          .select({
+            userId: fieldActivities.createdByUserId,
+            total: sql<number>`COUNT(*)`,
+            desdeApp: sql<number>`SUM(CASE WHEN ${fieldActivities.clientUuid} IS NOT NULL THEN 1 ELSE 0 END)`,
+          })
+          .from(fieldActivities)
+          .groupBy(fieldActivities.createdByUserId);
+      }
 
       const cuentas = await cuentasPorId(drizzle, conteos.map((c: any) => c.userId));
 
@@ -3538,8 +3663,32 @@ export const appRouter = router({
       }),
 
     // Estadísticas rápidas
-    stats: protectedProcedure.query(async () => {
+    stats: protectedProcedure
+      .input(z.object({ ambito: z.enum(["campo", "invernadero"]).optional() }).optional())
+      .query(async ({ input }) => {
       const drizzle = await getDb();
+
+      // Con ámbito, los mismos tres números contados solo sobre sus labores
+      if (input?.ambito) {
+        if (!drizzle) return { total: 0, thisMonth: 0, byType: {} as Record<string, number> };
+        const { actividadesPorAmbito, actividadEnAmbito } = await import("./invernaderos");
+        const porAmbito = await actividadesPorAmbito();
+        const filas = (await drizzle
+          .select({ id: fieldActivities.id, type: fieldActivities.activityType, date: fieldActivities.activityDate })
+          .from(fieldActivities))
+          .filter((f) => actividadEnAmbito(f.id, input.ambito!, porAmbito));
+        const inicioDeMes = todayMx().slice(0, 8) + "01";
+        const byType: Record<string, number> = {};
+        let thisMonth = 0;
+        for (const f of filas) {
+          byType[f.type] = (byType[f.type] ?? 0) + 1;
+          const crudo = f.date as unknown;
+          const dia = crudo instanceof Date ? crudo.toISOString().slice(0, 10) : String(crudo).slice(0, 10);
+          if (dia >= inicioDeMes) thisMonth++;
+        }
+        return { total: filas.length, thisMonth, byType };
+      }
+
       const [totalResult] = await drizzle.select({ count: sql<number>`COUNT(*)` }).from(fieldActivities);
       const [thisMonthResult] = await drizzle.select({ count: sql<number>`COUNT(*)` }).from(fieldActivities)
         .where(gte(fieldActivities.activityDate, sql`DATE_FORMAT(NOW(), '%Y-%m-01')`));
@@ -4171,6 +4320,9 @@ export const appRouter = router({
         category: z.string().optional(),
         severity: z.string().optional(),
         parcelId: z.number().optional(),
+        // campo = notas de campo (sin las del invernadero); invernadero = solo
+        // las del invernadero. Una nota sin parcela es de campo, como siempre.
+        ambito: z.enum(["campo", "invernadero"]).optional(),
       }).optional())
       .query(async ({ input }) => {
         const drizzle = await getDb();
@@ -4179,6 +4331,11 @@ export const appRouter = router({
         if (input?.category) conditions.push(eq(fieldNotes.category, input.category as any));
         if (input?.severity) conditions.push(eq(fieldNotes.severity, input.severity as any));
         if (input?.parcelId) conditions.push(eq(fieldNotes.parcelId, input.parcelId));
+        if (input?.ambito) {
+          const condicion = await condicionDeAmbitoDeNotas(input.ambito);
+          if (condicion === false) return [];
+          if (condicion) conditions.push(condicion);
+        }
 
         // JOIN con users para obtener el nombre del reportero
         const baseQuery = drizzle
@@ -4503,9 +4660,18 @@ export const appRouter = router({
         return drizzle.select().from(fieldNotePhotos).where(eq(fieldNotePhotos.fieldNoteId, input.fieldNoteId));
       }),
 
-    summary: protectedProcedure.query(async () => {
+    summary: protectedProcedure
+      .input(z.object({ ambito: z.enum(["campo", "invernadero"]).optional() }).optional())
+      .query(async ({ input }) => {
       const drizzle = await getDb();
-      const allNotes = await drizzle.select().from(fieldNotes);
+      let allNotes: (typeof fieldNotes.$inferSelect)[] = [];
+      if (!drizzle) return { total: 0, open: 0, inReview: 0, inProgress: 0, resolved: 0, critical: 0 };
+      const condicion = input?.ambito ? await condicionDeAmbitoDeNotas(input.ambito) : undefined;
+      if (condicion !== false) {
+        allNotes = condicion
+          ? await drizzle.select().from(fieldNotes).where(condicion)
+          : await drizzle.select().from(fieldNotes);
+      }
       const open = allNotes.filter(n => n.status === "abierta").length;
       const inReview = allNotes.filter(n => n.status === "en_revision").length;
       const inProgress = allNotes.filter(n => n.status === "en_progreso").length;

@@ -10,8 +10,9 @@ import {
   TreePine, Bug, Droplets, Wrench, Leaf, FlaskConical, Mountain,
   Building2, PawPrint, HelpCircle, Navigation, Trash2, MessageSquare,
   Camera, Image as ImageIcon, Hash, Send, Link2, Unlink, Copy, Check,
-  RotateCcw, SlidersHorizontal, User, UserPlus, Users2, ZoomIn,
+  RotateCcw, SlidersHorizontal, User, UserPlus, Users2, ZoomIn, TentTree,
 } from "lucide-react";
+import { NavInvernadero } from "@/components/NavInvernadero";
 
 // ===== CONSTANTES =====
 
@@ -73,17 +74,33 @@ function fileToBase64(file: File): Promise<string> {
 
 // ===== COMPONENTE PRINCIPAL =====
 
+/**
+ * Notas de campo y notas de invernadero son esta misma pantalla. Una nota es
+ * del invernadero porque se levantó en su parcela; una sin parcela es de
+ * campo, como siempre fue.
+ */
+type Ambito = "campo" | "invernadero";
+
 export default function FieldNotes() {
   return (
     <ProtectedPage permission="canViewFieldNotes">
-      <FieldNotesContent />
+      <FieldNotesContent ambito="campo" />
     </ProtectedPage>
   );
 }
 
-function FieldNotesContent() {
+export function NotasDeInvernadero() {
+  return (
+    <ProtectedPage permission="canViewGreenhouse">
+      <FieldNotesContent ambito="invernadero" />
+    </ProtectedPage>
+  );
+}
+
+function FieldNotesContent({ ambito }: { ambito: Ambito }) {
   const { user } = useAuth();
   const utils = trpc.useUtils();
+  const enInvernadero = ambito === "invernadero";
 
   // Estado de vista
   const [showForm, setShowForm] = useState(false);
@@ -137,8 +154,9 @@ function FieldNotesContent() {
     ...(filterStatus ? { status: filterStatus } : {}),
     ...(filterCategory ? { category: filterCategory } : {}),
     ...(filterPriority ? { severity: filterPriority } : {}),
+    ambito,
   });
-  const { data: summary } = trpc.fieldNotes.summary.useQuery();
+  const { data: summary } = trpc.fieldNotes.summary.useQuery({ ambito });
   const { data: allParcels } = trpc.parcels.listActive.useQuery();
   const { data: collaborators } = trpc.collaborators.list.useQuery(undefined, { staleTime: 5 * 60 * 1000 });
 
@@ -155,6 +173,20 @@ function FieldNotesContent() {
     if (!allParcels) return [];
     return (allParcels as any[]).filter((p: any) => p.polygon && p.polygon.length > 0);
   }, [allParcels]);
+  // Para levantar una nota se ofrecen solo las zonas de esta pantalla; para
+  // mostrar el nombre de la parcela de una nota se siguen buscando en todas
+  const parcelasDelAmbito = useMemo(
+    () => parcelsWithPolygon.filter((p: any) => !!p.esInvernadero === enInvernadero),
+    [parcelsWithPolygon, enInvernadero]
+  );
+
+  const abrirFormulario = () => {
+    // Con un solo invernadero no hay nada que elegir
+    if (enInvernadero && parcelasDelAmbito.length === 1 && !form.parcelId) {
+      setForm((prev) => ({ ...prev, parcelId: parcelasDelAmbito[0].id }));
+    }
+    setShowForm(true);
+  };
 
   // Auto-abrir nota desde URL (?noteId=123)
   useEffect(() => {
@@ -272,13 +304,15 @@ function FieldNotesContent() {
   const handleSubmit = useCallback(() => {
     if (!form.description.trim()) { toast.error("Escribe una descripcion"); return; }
     if (!formPhotoBase64) { toast.error("Toma una foto de la observacion"); return; }
+    // Sin invernadero elegido la nota se iría a las notas de campo
+    if (enInvernadero && !form.parcelId) { toast.error("Elige el invernadero de la nota"); return; }
     createNote.mutate({
       description: form.description.trim(),
       category: form.category, severity: form.severity,
       parcelId: form.parcelId, latitude: form.latitude, longitude: form.longitude,
       photoBase64: formPhotoBase64,
     });
-  }, [form, formPhotoBase64, createNote]);
+  }, [form, formPhotoBase64, createNote, enInvernadero]);
 
   // Status change
   const handleStatusChange = useCallback((noteId: number, status: string) => {
@@ -324,14 +358,16 @@ function FieldNotesContent() {
     <div className="min-h-screen bg-gradient-to-br from-green-50 via-emerald-50 to-teal-50 p-3 sm:p-4 md:p-6 pb-24">
       <div className="max-w-5xl mx-auto space-y-4 sm:space-y-5">
 
+        {enInvernadero && <NavInvernadero />}
+
         {/* ===== HEADER ===== */}
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-gray-800 flex items-center gap-2">
-              <ClipboardList className="w-6 h-6 sm:w-7 sm:h-7 text-green-600 flex-shrink-0" />
-              <span className="truncate">Notas de Campo</span>
+              {enInvernadero ? <TentTree className="w-6 h-6 sm:w-7 sm:h-7 text-cyan-600 flex-shrink-0" /> : <ClipboardList className="w-6 h-6 sm:w-7 sm:h-7 text-green-600 flex-shrink-0" />}
+              <span className="truncate">{enInvernadero ? "Notas de Invernadero" : "Notas de Campo"}</span>
             </h1>
-            <p className="text-xs sm:text-sm text-gray-500 mt-0.5 ml-8 sm:ml-9">Reporta observaciones durante tus recorridos</p>
+            <p className="text-xs sm:text-sm text-gray-500 mt-0.5 ml-8 sm:ml-9">{enInvernadero ? "Observaciones dentro de los invernaderos" : "Reporta observaciones durante tus recorridos"}</p>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
             <button onClick={() => setShowTelegramModal(true)}
@@ -343,7 +379,7 @@ function FieldNotesContent() {
               <Send className="w-4 h-4" />
               <span className="hidden sm:inline">{(telegramStatus as any)?.linked ? "Telegram" : "Vincular"}</span>
             </button>
-            <button onClick={() => setShowForm(true)}
+            <button onClick={abrirFormulario}
               className="flex items-center gap-1.5 px-3 sm:px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-xl shadow-lg hover:shadow-xl transition-all text-xs sm:text-sm font-semibold">
               <Plus className="w-4 h-4" />
               <span className="hidden xs:inline">Nueva Nota</span>
@@ -496,11 +532,11 @@ function FieldNotesContent() {
               {/* Parcela y GPS en una fila */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Parcela</label>
+                  <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">{enInvernadero ? "Invernadero" : "Parcela"}</label>
                   <select value={form.parcelId || ""} onChange={e => setForm(prev => ({ ...prev, parcelId: e.target.value ? Number(e.target.value) : undefined }))}
                     className="w-full px-3 py-2.5 text-sm border border-gray-200 rounded-xl bg-white/70 focus:ring-2 focus:ring-green-300 outline-none">
-                    <option value="">Sin parcela especifica</option>
-                    {parcelsWithPolygon.map((p: any) => <option key={p.id} value={p.id}>{p.code} - {p.name}</option>)}
+                    <option value="">{enInvernadero ? "Elige el invernadero" : "Sin parcela especifica"}</option>
+                    {parcelasDelAmbito.map((p: any) => <option key={p.id} value={p.id}>{p.code} - {p.name}</option>)}
                   </select>
                 </div>
                 <div>

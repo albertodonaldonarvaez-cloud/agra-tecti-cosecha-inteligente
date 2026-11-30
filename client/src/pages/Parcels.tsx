@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { APP_LOGO, getLoginUrl } from "@/const";
 import { trpc } from "@/lib/trpc";
-import { MapPin, Upload, Plus, Edit, Trash2, CheckCircle, XCircle, Map as MapIcon, Warehouse, PenLine, Trees } from "lucide-react";
+import { MapPin, Upload, Plus, Edit, Trash2, CheckCircle, XCircle, Map as MapIcon, TentTree, PenLine, Trees } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ParcelMap } from "@/components/ParcelMap";
@@ -243,7 +243,7 @@ function ParcelsContent() {
               {showMap ? "Ocultar Mapa" : "Ver Mapa"}
             </Button>
             <Button onClick={() => openCreateDialog(true)} variant="outline" className="border-cyan-600 text-cyan-700 hover:bg-cyan-50 text-xs md:text-sm" size="sm">
-              <Warehouse className="mr-1 md:mr-2 h-3.5 w-3.5 md:h-4 md:w-4" />
+              <TentTree className="mr-1 md:mr-2 h-3.5 w-3.5 md:h-4 md:w-4" />
               Nuevo Invernadero
             </Button>
             <Button onClick={() => openCreateDialog(false)} className="bg-green-600 hover:bg-green-700 text-xs md:text-sm" size="sm">
@@ -340,7 +340,7 @@ function ParcelsContent() {
                       <td className="py-3 pr-8 text-center">
                         {(parcel as Parcel).esInvernadero ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-cyan-50 px-2 py-0.5 text-xs font-medium text-cyan-700 ring-1 ring-inset ring-cyan-200">
-                            <Warehouse className="h-3.5 w-3.5" /> Invernadero
+                            <TentTree className="h-3.5 w-3.5" /> Invernadero
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-xs text-green-700">
@@ -434,7 +434,7 @@ function ParcelsContent() {
                 <div className="mt-1 grid grid-cols-2 gap-2">
                   {[
                     { valor: false, titulo: "Parcela de campo", detalle: "Ciclo del campo abierto y telemetría satelital", Icono: Trees, activo: "border-green-500 bg-green-50 text-green-900 ring-1 ring-green-400" },
-                    { valor: true, titulo: "Invernadero", detalle: "Sus propios ciclos, sin satélite", Icono: Warehouse, activo: "border-cyan-500 bg-cyan-50 text-cyan-900 ring-1 ring-cyan-400" },
+                    { valor: true, titulo: "Invernadero", detalle: "Sus propios ciclos, sin satélite", Icono: TentTree, activo: "border-cyan-500 bg-cyan-50 text-cyan-900 ring-1 ring-cyan-400" },
                   ].map(({ valor, titulo, detalle, Icono, activo }) => (
                     <button
                       key={titulo}
@@ -500,7 +500,7 @@ function ParcelsContent() {
           <DialogContent className="bg-white sm:max-w-3xl">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-green-900">
-                {zonaEnDibujo?.esInvernadero ? <Warehouse className="h-5 w-5 text-cyan-600" /> : <MapPin className="h-5 w-5 text-green-600" />}
+                {zonaEnDibujo?.esInvernadero ? <TentTree className="h-5 w-5 text-cyan-600" /> : <MapPin className="h-5 w-5 text-green-600" />}
                 Polígono de {zonaEnDibujo?.name}
                 <span className="text-sm font-normal text-gray-500">({zonaEnDibujo?.code})</span>
               </DialogTitle>

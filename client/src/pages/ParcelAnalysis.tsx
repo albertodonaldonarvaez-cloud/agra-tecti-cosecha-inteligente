@@ -14,7 +14,7 @@ import {
   ClipboardList, Bug, Droplets, AlertTriangle, Construction, Fence,
   FlaskConical, Mountain, PawPrint, FileText, Camera, CameraOff, Filter,
   Maximize2, Minimize2, Send, ExternalLink, UserPlus, MessageSquare, Users2, ZoomIn,
-  Satellite, Loader2, Info, Sparkles, Warehouse
+  Satellite, Loader2, Info, Sparkles, TentTree
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LineChart, Line, ReferenceLine, ReferenceArea } from "recharts";
@@ -240,7 +240,7 @@ function ParcelAnalysisContent() {
             <GlassCard className="p-3 md:p-4" hover={false}>
               <div className="flex items-center gap-3">
                 <div className={`flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br shadow ${esInvernadero ? "from-cyan-400 to-sky-600" : "from-green-400 to-emerald-600"}`}>
-                  {esInvernadero ? <Warehouse className="h-5 w-5 text-white" /> : <MapPin className="h-5 w-5 text-white" />}
+                  {esInvernadero ? <TentTree className="h-5 w-5 text-white" /> : <MapPin className="h-5 w-5 text-white" />}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="relative">
@@ -313,7 +313,7 @@ function ParcelAnalysisContent() {
             )}
             {activeTab === "satellite" && esInvernadero && (
               <GlassCard className="p-6 text-center" hover={false}>
-                <Warehouse className="mx-auto mb-2 h-10 w-10 text-cyan-500" />
+                <TentTree className="mx-auto mb-2 h-10 w-10 text-cyan-500" />
                 <p className="text-sm text-cyan-800">Los invernaderos no tienen telemetría satelital: el techo no deja ver el cultivo.</p>
               </GlassCard>
             )}

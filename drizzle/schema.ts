@@ -32,6 +32,10 @@ export const users = mysqlTable("users", {
   canViewLabels: boolean("canViewLabels").default(false).notNull(),
   canViewCycles: boolean("canViewCycles").default(true).notNull(),
   canViewReports: boolean("canViewReports").default(true).notNull(),
+  // Apartado de invernaderos: su libreta, sus notas y su análisis (0032).
+  // Nace encendido porque hasta ahora esas labores se veían en la libreta
+  // de campo, y apagarlo de golpe le escondería a alguien lo que ya veía.
+  canViewGreenhouse: boolean("canViewGreenhouse").default(true).notNull(),
   // Pesar cajas desde el kiosco de báscula (0027). Para imprimir se reutiliza
   // canViewLabels, que ya existe.
   canWeighBoxes: boolean("canWeighBoxes").default(false).notNull(),
@@ -540,6 +544,19 @@ export const greenhouses = mysqlTable("greenhouses", {
   notes: text("notes"),
   createdByUserId: int("createdByUserId"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+
+  // ── Ficha del invernadero (0032) ──
+  // Las plantas (totales, en producción, jóvenes), la variedad y la fecha de
+  // plantación NO van aquí: ya existen en parcelDetails y se editan también
+  // desde Análisis de Parcela. Aquí va solo lo propio del cultivo protegido.
+  // Texto y no enum a propósito: agregar una opción no debe pedir migración.
+  plantingType: varchar("plantingType", { length: 32 }), // maceta, suelo, bolsa, hidroponia, otro
+  potLiters: int("potLiters"), // tamaño de la maceta o bolsa
+  substrate: varchar("substrate", { length: 128 }),
+  structureType: varchar("structureType", { length: 64 }), // macrotunel, plastico, casa_sombra, vidrio, otro
+  irrigationType: varchar("irrigationType", { length: 64 }), // goteo, microaspersion, nebulizacion, manual, otro
+  targetKgPerPlant: varchar("targetKgPerPlant", { length: 16 }), // meta de kilos por planta en un ciclo
+  expectedHarvestWeeks: int("expectedHarvestWeeks"), // cuántas semanas suele durar la cosecha
 });
 
 export type Greenhouse = typeof greenhouses.$inferSelect;
@@ -559,6 +576,14 @@ export const greenhouseCycles = mysqlTable("greenhouseCycles", {
   createdByUserId: int("createdByUserId"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+
+  // ── Aforo (0032) ──
+  // El conteo de muestra: cuántos frutos quedan por cosechar por planta y
+  // cuánto pesa un fruto. Es la forma clásica de estimar la cosecha que falta,
+  // y la más confiable cuando se hizo hace poco.
+  aforoDate: date("aforoDate", { mode: "string" }),
+  aforoFruitsPerPlant: varchar("aforoFruitsPerPlant", { length: 16 }),
+  aforoFruitWeightG: varchar("aforoFruitWeightG", { length: 16 }),
 });
 
 export type GreenhouseCycle = typeof greenhouseCycles.$inferSelect;

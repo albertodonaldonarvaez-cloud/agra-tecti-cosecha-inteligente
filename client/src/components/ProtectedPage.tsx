@@ -24,7 +24,8 @@ type ViewPermission =
   | "canViewCollaborators"
   | "canViewLabels"
   | "canViewCycles"
-  | "canViewReports";
+  | "canViewReports"
+  | "canViewGreenhouse";
 
 interface ProtectedPageProps {
   children: React.ReactNode;

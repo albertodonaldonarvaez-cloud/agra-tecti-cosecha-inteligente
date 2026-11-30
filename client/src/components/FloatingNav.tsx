@@ -132,7 +132,8 @@ export function FloatingNav({ isAdmin = false }: FloatingNavProps) {
             {/* Páginas con permisos */}
             {generalPages.map((page) => {
               const Icon = page.icon;
-              const isActive = location === page.path;
+              // Las subpantallas (/greenhouse/notebook) encienden su entrada (/greenhouse)
+              const isActive = location === page.path || location.startsWith(page.path + "/");
               
               return (
                 <Link

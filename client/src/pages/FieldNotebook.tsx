@@ -8,12 +8,13 @@ import {
   BookOpen, Plus, Search, Filter, Calendar, User, Clock, MapPin, Package, Wrench,
   Trash2, Edit3, ChevronDown, ChevronUp, Save, X, Droplets, FlaskConical, Scissors,
   Bug, Sprout, CloudSun, Thermometer, Camera, CheckCircle2, AlertCircle, Pause,
-  Leaf, Shield, Warehouse, ArrowDown, Info, UsersRound, Smartphone, Monitor,
+  Leaf, Shield, Warehouse, ArrowDown, Info, UsersRound, Smartphone, Monitor, TentTree,
 } from "lucide-react";
 
 // ===== CONSTANTES =====
 // Tipos, subtipos y estados viven en config/fieldNotebook.ts (compartidos con el Dashboard)
 import { ACTIVITY_TYPES, ACTIVITY_SUBTYPES, STATUS_OPTIONS } from "@/config/fieldNotebook";
+import { NavInvernadero } from "@/components/NavInvernadero";
 
 const PRODUCT_TYPES = [
   { value: "fertilizante", label: "Fertilizante" }, { value: "herbicida", label: "Herbicida" },
@@ -88,17 +89,34 @@ function sessionHours(s: SessionForm): number | null {
 
 // ===== COMPONENTE PRINCIPAL =====
 
+/**
+ * Campo abierto e invernadero tienen cada uno su libreta, con esta misma
+ * pantalla. Qué labor va en cuál lo decide la parcela donde se registró: una
+ * labor en la parcela del invernadero es de su libreta, venga de la web, de la
+ * app de campo o de Telegram.
+ */
+type Ambito = "campo" | "invernadero";
+
 export default function FieldNotebook() {
   return (
     <ProtectedPage permission="canViewFieldNotebook">
-      <FieldNotebookContent />
+      <FieldNotebookContent ambito="campo" />
     </ProtectedPage>
   );
 }
 
-function FieldNotebookContent() {
+export function LibretaDeInvernadero() {
+  return (
+    <ProtectedPage permission="canViewGreenhouse">
+      <FieldNotebookContent ambito="invernadero" />
+    </ProtectedPage>
+  );
+}
+
+function FieldNotebookContent({ ambito }: { ambito: Ambito }) {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
+  const enInvernadero = ambito === "invernadero";
 
   // Estado de vista
   const [showForm, setShowForm] = useState(false);
@@ -144,11 +162,12 @@ function FieldNotebookContent() {
       endDate: filterEndDate || undefined,
       createdByUserId: /^\d+$/.test(filterAuthor) ? Number(filterAuthor) : undefined,
       origen: filterAuthor === "app" || filterAuthor === "web" ? filterAuthor : undefined,
+      ambito,
     },
     { staleTime: 60_000 }
   );
-  const { data: cuentasQueRegistran } = trpc.fieldNotebook.cuentasQueRegistran.useQuery(undefined, { staleTime: 120_000 });
-  const { data: stats } = trpc.fieldNotebook.stats.useQuery(undefined, { staleTime: 120_000 });
+  const { data: cuentasQueRegistran } = trpc.fieldNotebook.cuentasQueRegistran.useQuery({ ambito }, { staleTime: 120_000 });
+  const { data: stats } = trpc.fieldNotebook.stats.useQuery({ ambito }, { staleTime: 120_000 });
   const { data: allParcels } = trpc.parcels.listActive.useQuery(undefined, { staleTime: 300_000 });
   const { data: warehouseProductsList } = trpc.warehouse.listProducts.useQuery({ }, { staleTime: 120_000 });
   const { data: warehouseToolsList } = trpc.warehouse.listTools.useQuery({ status: "disponible" }, { staleTime: 120_000 });
@@ -260,6 +279,9 @@ function FieldNotebookContent() {
   const handleSubmit = useCallback(async () => {
     if (!formData.activityDate) { toast.error("Indica la fecha de la actividad"); return; }
     if (formData.collaboratorIds.length === 0) { toast.error("Asigna al menos un colaborador"); return; }
+    // Sin invernadero elegido la labor quedaría como "general" y se iría a la
+    // libreta de campo: desaparecería de esta pantalla al guardarla
+    if (enInvernadero && formData.parcelIds.length === 0) { toast.error("Elige el invernadero donde se hizo la labor"); return; }
 
     const payload = {
       ...formData,
@@ -289,7 +311,7 @@ function FieldNotebookContent() {
         },
       });
     }
-  }, [formData, formProducts, formTools, editingId, createMutation, updateMutation, addMovementMutation]);
+  }, [formData, formProducts, formTools, editingId, createMutation, updateMutation, addMovementMutation, enInvernadero]);
 
   // Seleccionar producto del almacén
   const selectWarehouseProduct = useCallback((idx: number, productId: number) => {
@@ -337,10 +359,22 @@ function FieldNotebookContent() {
   }, [activities, searchTerm]);
 
   // Parcelas con polígono (filtrar las que tienen polígono definido)
+  // Cada libreta ofrece solo sus zonas: las parcelas de campo o los invernaderos
   const parcelsWithPolygon = useMemo(() => {
     if (!allParcels) return [];
-    return (allParcels as any[]).filter((p: any) => p.polygon && p.polygon.length > 0);
-  }, [allParcels]);
+    return (allParcels as any[]).filter(
+      (p: any) => p.polygon && p.polygon.length > 0 && !!p.esInvernadero === enInvernadero
+    );
+  }, [allParcels, enInvernadero]);
+
+  const nuevaActividad = () => {
+    resetForm();
+    // Con un solo invernadero no hay nada que elegir
+    if (enInvernadero && parcelsWithPolygon.length === 1) {
+      setFormData((prev) => ({ ...prev, parcelIds: [parcelsWithPolygon[0].id] }));
+    }
+    setShowForm(true);
+  };
 
   const getTypeInfo = (type: string) => ACTIVITY_TYPES.find(t => t.value === type) || ACTIVITY_TYPES[7];
   const getStatusInfo = (status: string) => STATUS_OPTIONS.find(s => s.value === status) || STATUS_OPTIONS[2];
@@ -364,17 +398,23 @@ function FieldNotebookContent() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-green-50 via-emerald-50 to-teal-50 p-4 md:p-6 pb-24">
       <div className="max-w-7xl mx-auto space-y-6">
+        {enInvernadero && <NavInvernadero />}
+
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <h1 className="text-2xl md:text-3xl font-bold text-gray-800 flex items-center gap-2">
-              <BookOpen className="w-7 h-7 text-green-600" />
-              Libreta de Campo
+              {enInvernadero ? <TentTree className="w-7 h-7 text-cyan-600" /> : <BookOpen className="w-7 h-7 text-green-600" />}
+              {enInvernadero ? "Libreta de Invernadero" : "Libreta de Campo"}
             </h1>
-            <p className="text-sm text-gray-500 mt-1">Registro de actividades agrícolas</p>
+            <p className="text-sm text-gray-500 mt-1">
+              {enInvernadero
+                ? "Labores de los invernaderos: riego, nutrición, podas y aplicaciones"
+                : "Registro de actividades agrícolas en campo abierto"}
+            </p>
           </div>
           <button
-            onClick={() => { resetForm(); setShowForm(true); }}
+            onClick={nuevaActividad}
             className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-xl shadow-lg hover:shadow-xl transition-all text-sm font-semibold"
           >
             <Plus className="w-4 h-4" />
@@ -667,12 +707,16 @@ function FieldNotebookContent() {
               <div>
                 <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
                   <MapPin className="w-3.5 h-3.5 inline mr-1" />
-                  Parcelas Afectadas
-                  <span className="text-[10px] text-gray-400 font-normal ml-2">(Solo parcelas con polígono definido)</span>
+                  {enInvernadero ? "Invernadero" : "Parcelas Afectadas"}
+                  <span className="text-[10px] text-gray-400 font-normal ml-2">(Solo con polígono definido)</span>
                 </label>
                 <div className="flex flex-wrap gap-2">
                   {parcelsWithPolygon.length === 0 ? (
-                    <p className="text-xs text-gray-400 italic">No hay parcelas con polígono definido</p>
+                    <p className="text-xs text-gray-400 italic">
+                      {enInvernadero
+                        ? "No hay invernaderos con polígono. Márcalo en Parcelas."
+                        : "No hay parcelas con polígono definido"}
+                    </p>
                   ) : (
                     parcelsWithPolygon.map((p: any) => {
                       const selected = formData.parcelIds.includes(p.id);
