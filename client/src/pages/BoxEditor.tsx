@@ -26,6 +26,7 @@ import { MapModal } from "../components/MapModal";
 import { APP_LOGO } from "../const";
 import { getBoxPhotoUrl } from "../lib/imageProxy";
 import { useDebouncedCallback } from "use-debounce";
+import { useNombresDeCortadoras } from "@/hooks/useNombresDeCortadoras";
 
 interface Box {
   id: number;
@@ -222,6 +223,8 @@ export default function BoxEditor() {
   const { data: parcelsWithPolygon } = trpc.boxes.parcelsWithPolygon.useQuery();
   
   const { data: harvesters } = trpc.harvesters.list.useQuery();
+  // El nombre depende del ciclo de la caja: el número se reparte de nuevo cada temporada
+  const cortadoras = useNombresDeCortadoras();
 
   const updateBox = trpc.boxes.update.useMutation({
     onSuccess: () => {
@@ -470,14 +473,10 @@ export default function BoxEditor() {
     }
   }, [selectedIds, deleteBatch]);
 
-  const getHarvesterName = useCallback((harvesterId: number) => {
-    const harvester = harvesters?.find((h) => h.number === harvesterId);
-    if (harvester?.customName) return harvester.customName;
-    if (harvesterId === 97) return "Recolecta";
-    if (harvesterId === 98) return "Segunda";
-    if (harvesterId === 99) return "Desperdicio";
-    return `Cortadora ${harvesterId}`;
-  }, [harvesters]);
+  const getHarvesterName = useCallback(
+    (box: { harvesterId: number; submissionTime: string | Date; cycleId?: number | null }) => cortadoras.etiquetaDeCaja(box),
+    [cortadoras]
+  );
 
   const getPhotoUrl = useCallback((box: Box) => {
     const url = getBoxPhotoUrl(box);
@@ -1003,7 +1002,7 @@ export default function BoxEditor() {
                                     className="h-8 text-sm w-20"
                                   />
                                 ) : (
-                                  <span className="text-sm text-green-900">{getHarvesterName(box.harvesterId)}</span>
+                                  <span className="text-sm text-green-900">{getHarvesterName(box)}</span>
                                 )}
                               </td>
                               
@@ -1323,7 +1322,7 @@ export default function BoxEditor() {
                               </td>
                               
                               <td className="py-3 pr-4">
-                                <span className="text-sm text-gray-600">{getHarvesterName(box.harvesterId)}</span>
+                                <span className="text-sm text-gray-600">{getHarvesterName(box)}</span>
                               </td>
                               
                               <td className="py-3 pr-4 text-right">
@@ -1499,7 +1498,7 @@ export default function BoxEditor() {
               <SelectContent>
                 {harvesters?.map(h => (
                   <SelectItem key={h.number} value={String(h.number)}>
-                    {h.customName || `Cortadora ${h.number}`}
+                    #{h.number} · {cortadoras.etiqueta(h.number, cortadoras.cicloDeHoy)}
                   </SelectItem>
                 ))}
                 {(!harvesters || harvesters.length === 0) && (
@@ -1517,7 +1516,7 @@ export default function BoxEditor() {
             
             {batchHarvesterId && (
               <p className="mt-2 text-sm text-gray-600">
-                Nueva cortadora: <strong>{harvesters?.find(h => h.number === parseInt(batchHarvesterId))?.customName || `Cortadora ${batchHarvesterId}`}</strong>
+                Nueva cortadora: <strong>#{batchHarvesterId} · {cortadoras.etiqueta(parseInt(batchHarvesterId), cortadoras.cicloDeHoy)}</strong>
               </p>
             )}
           </div>

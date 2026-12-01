@@ -24,7 +24,7 @@ import { getDb } from "./db";
 import * as db from "./db";
 import {
   crops, cropVarieties, fieldActivities, fieldActivityParcels, fieldActivityProducts, fieldNotes,
-  greenhouseCycles, greenhouses, harvesters, parcels,
+  greenhouseCycles, greenhouses, parcels,
 } from "../drizzle/schema";
 import {
   cicloQueQuedaAtras,
@@ -604,13 +604,14 @@ export async function analisisDeInvernadero(parcelId: number) {
        ORDER BY gramos DESC
        LIMIT 5
     `));
-    const nombres = filas.length
-      ? await drizzle.select({ number: harvesters.number, customName: harvesters.customName }).from(harvesters)
-          .where(inArray(harvesters.number, filas.map((f) => Number(f.harvesterId))))
-      : [];
+    // El nombre según el ciclo del campo de sus cajas: el número de cortadora
+    // cambia de persona entre temporadas (ver shared/cortadoras.ts)
+    const { cargarNombrador, ciclosPorCortadora } = await import("./cortadoras");
+    const { nombrador } = await cargarNombrador();
+    const ciclosDeCadaUna = filas.length ? await ciclosPorCortadora(ciclo.startDate, actual.fin) : new Map();
     cortadoras = filas.map((f) => ({
       numero: Number(f.harvesterId),
-      nombre: nombres.find((n) => n.number === Number(f.harvesterId))?.customName ?? null,
+      nombre: nombrador.enCiclos(Number(f.harvesterId), ciclosDeCadaUna.get(Number(f.harvesterId)) ?? [null]),
       cajas: Number(f.cajas),
       kg: Math.round(Number(f.gramos || 0) / 100) / 10,
     }));

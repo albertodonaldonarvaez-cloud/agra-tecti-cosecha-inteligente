@@ -139,6 +139,22 @@ export const harvesters = mysqlTable("harvesters", {
 export type Harvester = typeof harvesters.$inferSelect;
 export type InsertHarvester = typeof harvesters.$inferInsert;
 
+// El nombre de cada cortadora en cada ciclo (0033).
+//
+// El número se reparte de nuevo cada temporada, así que la #12 de un ciclo no
+// es la misma persona que la del siguiente. harvesters.customName se queda
+// como el nombre general: lo usa el ciclo que no tenga el suyo aquí.
+// Ver shared/cortadoras.ts.
+export const harvesterCycleNames = mysqlTable("harvesterCycleNames", {
+  id: int("id").autoincrement().primaryKey(),
+  cycleId: int("cycleId").notNull(), // productionCycles.id
+  harvesterNumber: int("harvesterNumber").notNull(), // harvesters.number
+  name: varchar("name", { length: 255 }).notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type HarvesterCycleName = typeof harvesterCycleNames.$inferSelect;
+
 // Tabla de cajas
 export const boxes = mysqlTable("boxes", {
   id: int("id").autoincrement().primaryKey(),

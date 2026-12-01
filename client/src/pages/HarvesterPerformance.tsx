@@ -25,6 +25,7 @@ import { useEffect, useState, useMemo } from "react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { cicloDeFecha, type RangoCiclo } from "@shared/ciclos";
 import { SelectorDeCiclo, diaEnPalabras, type CicloParaFiltrar } from "@/components/Ciclos";
+import { useNombresDeCortadoras } from "@/hooks/useNombresDeCortadoras";
 
 /**
  * El día de la caja en hora local, "YYYY-MM-DD".
@@ -70,9 +71,8 @@ function HarvesterPerformanceContent() {
     enabled: !!user,
   });
   
-  const { data: harvesters } = trpc.harvesters.list.useQuery(undefined, {
-    enabled: !!user,
-  });
+  // El nombre depende del ciclo: el número se reparte de nuevo cada temporada
+  const cortadoras = useNombresDeCortadoras(!!user);
 
   // Los rangos de fecha de cada ciclo: con ellos el navegador sabe a qué
   // cosecha pertenece cada caja con el mismo criterio que el servidor
@@ -176,12 +176,19 @@ function HarvesterPerformanceContent() {
     );
     
     const statsMap = new Map<number, HarvesterStats>();
-    
+    // En qué ciclos tuvo cajas cada número: el nombre depende del ciclo, y si
+    // lo que se ve cruza dos ciclos el mismo número pudo ser dos personas
+    const ciclosDeCadaUna = new Map<number, Set<number | null>>();
+
     productiveBoxes.forEach(box => {
+      const ciclos = ciclosDeCadaUna.get(box.harvesterId) ?? new Set<number | null>();
+      ciclos.add(cortadoras.cicloDeCaja(box.submissionTime));
+      ciclosDeCadaUna.set(box.harvesterId, ciclos);
+
       if (!statsMap.has(box.harvesterId)) {
         statsMap.set(box.harvesterId, {
           harvesterId: box.harvesterId,
-          harvesterName: harvesters?.find(h => h.number === box.harvesterId)?.customName || null,
+          harvesterName: null,
           totalBoxes: 0,
           totalWeight: 0,
           avgWeight: 0,
@@ -210,13 +217,14 @@ function HarvesterPerformanceContent() {
     // Calcular promedios
     statsMap.forEach(stats => {
       stats.avgWeight = stats.totalWeight / stats.totalBoxes;
+      stats.harvesterName = cortadoras.nombrador.enCiclos(stats.harvesterId, ciclosDeCadaUna.get(stats.harvesterId) ?? [null]);
     });
     
     return Array.from(statsMap.values()).sort((a, b) => b.totalWeight - a.totalWeight);
   };
 
-  const harvesterStats = useMemo(() => calculateStats(filteredBoxes), [filteredBoxes, harvesters]);
-  const rangeStats = useMemo(() => calculateStats(rangeFilteredBoxes), [rangeFilteredBoxes, harvesters]);
+  const harvesterStats = useMemo(() => calculateStats(filteredBoxes), [filteredBoxes, cortadoras]);
+  const rangeStats = useMemo(() => calculateStats(rangeFilteredBoxes), [rangeFilteredBoxes, cortadoras]);
 
   // Datos para la gráfica principal (solo números)
   const chartData = useMemo(() => {

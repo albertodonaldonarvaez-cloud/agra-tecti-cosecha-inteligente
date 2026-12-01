@@ -118,13 +118,19 @@ export async function rendimientoCortadoras(desde?: string, hasta?: string, limi
     LIMIT ${limite}
   `);
 
+  // El nombre según los ciclos de sus cajas: el número cambia de persona
+  // entre temporadas (ver shared/cortadoras.ts)
+  const { cargarNombrador, ciclosPorCortadora } = await import("../cortadoras");
+  const { nombrador } = await cargarNombrador();
+  const ciclosDeCadaUna = await ciclosPorCortadora(desde, hasta);
+
   return filas(r).map((f, i) => {
     const cajas = num(f.cajas);
     const dias = num(f.diasTrabajados);
     return {
       posicion: i + 1,
       cortadora: num(f.harvesterId),
-      nombre: f.nombre || null,
+      nombre: nombrador.enCiclos(num(f.harvesterId), ciclosDeCadaUna.get(num(f.harvesterId)) ?? [null]) || f.nombre || null,
       cajas,
       pesoKg: aKg(f.peso),
       pesoPromedioPorCajaKg: aKg(f.pesoPromedio),

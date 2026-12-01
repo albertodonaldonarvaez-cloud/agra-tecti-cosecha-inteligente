@@ -13,11 +13,13 @@ import { es } from "date-fns/locale";
 import JsBarcode from "jsbarcode";
 import QRCode from "qrcode";
 import { APP_LOGO } from "../const";
+import { useNombresDeCortadoras } from "@/hooks/useNombresDeCortadoras";
 
 const CustomLabelDesigner = lazy(() => import("./CustomLabelDesigner"));
 
 export default function LabelPrinter() {
   const harvestersQ = trpc.harvesters.list.useQuery();
+  const cortadoras = useNombresDeCortadoras();
   const ciclosQ = trpc.ciclosParaImprimir.useQuery();
   const historyQ = trpc.labelHistory.useQuery();
   // El folio ya no se calcula aquí. Antes esta pantalla preguntaba cuál fue el
@@ -101,12 +103,14 @@ export default function LabelPrinter() {
     { num: 99, label: "99 - Desperdicio" },
   ];
 
-  const getHarvesterLabel = useCallback((num: number) => {
+  // El nombre de la cortadora es el del ciclo para el que se imprime: el número
+  // se reparte de nuevo cada temporada. Sin ciclo indicado, el elegido arriba.
+  const getHarvesterLabel = useCallback((num: number, cicloId?: number | null) => {
     const special = specialOptions.find(s => s.num === num);
     if (special) return special.label;
-    const h = (harvestersQ.data || []).find((h: any) => h.number === num);
-    return h?.customName ? `${num} - ${h.customName}` : `Cortadora ${num}`;
-  }, [harvestersQ.data]);
+    const nombre = cortadoras.enCiclo(num, cicloId === undefined ? cicloSel?.id ?? null : cicloId);
+    return nombre ? `${num} - ${nombre}` : `Cortadora ${num}`;
+  }, [cortadoras, cicloSel?.id]);
 
   // Total labels printed
   const totalPrinted = (historyQ.data || []).reduce((s: number, h: any) => s + (h.quantity || 0), 0);
@@ -348,7 +352,7 @@ setTimeout(() => { window.print(); }, 300);
                 <SelectContent>
                   {(harvestersQ.data || []).map((h: any) => (
                     <SelectItem key={h.number} value={String(h.number)}>
-                      {h.customName ? `${h.number} - ${h.customName}` : `Cortadora ${h.number}`}
+                      {getHarvesterLabel(h.number)}
                     </SelectItem>
                   ))}
                   <SelectItem value="97">97 - Recolecta</SelectItem>
@@ -512,7 +516,7 @@ setTimeout(() => { window.print(); }, 300);
                 {(historyQ.data || []).map((h: any) => (
                   <tr key={h.id} className="border-b border-gray-100 dark:border-gray-800 hover:bg-emerald-50/50 dark:hover:bg-emerald-900/10 transition-colors">
                     <td className="py-2 px-3 text-gray-500">{h.printedAt ? format(new Date(h.printedAt), "dd MMM yy", { locale: es }) : "-"}</td>
-                    <td className="py-2 px-3 font-medium">{getHarvesterLabel(h.harvesterNumber)}</td>
+                    <td className="py-2 px-3 font-medium">{getHarvesterLabel(h.harvesterNumber, h.cycleId ?? (h.printedAt ? cortadoras.cicloDeCaja(h.printedAt) : null))}</td>
                     <td className="py-2 px-3 text-gray-500">{h.labelText}</td>
                     <td className="py-2 px-3 text-right font-mono text-gray-700 dark:text-gray-300">{pad6(h.folioStart || 0)}</td>
                     <td className="py-2 px-3 text-right font-mono text-gray-700 dark:text-gray-300">{pad6(h.folioEnd || 0)}</td>

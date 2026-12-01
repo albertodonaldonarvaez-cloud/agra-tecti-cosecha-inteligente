@@ -25,6 +25,7 @@ import { Package, X, Filter, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRi
 
 import { useEffect, useState, useCallback } from "react";
 import { useDebouncedCallback } from "use-debounce";
+import { useNombresDeCortadoras } from "@/hooks/useNombresDeCortadoras";
 
 interface Box {
   id: number;
@@ -132,10 +133,9 @@ function BoxesContent() {
     }
   );
 
-  const { data: harvesters } = trpc.harvesters.list.useQuery(undefined, {
-    enabled: !!user,
-    staleTime: 10 * 60 * 1000, // Cache por 10 minutos
-  });
+  // El nombre de la cortadora depende del ciclo: el número se reparte de nuevo
+  // cada temporada
+  const cortadoras = useNombresDeCortadoras(!!user);
 
   useEffect(() => {
     if (!loading && !user) {
@@ -152,14 +152,12 @@ function BoxesContent() {
     return <Loading />;
   }
 
-  const getHarvesterName = (harvesterId: number) => {
-    const harvester = harvesters?.find(h => h.number === harvesterId);
-    if (harvester?.customName) return harvester.customName;
-    
-    if (harvesterId === 97) return "Recolecta (1ra Calidad)";
-    if (harvesterId === 98) return "Segunda Calidad";
-    if (harvesterId === 99) return "Desperdicio";
-    return `Cortadora #${harvesterId}`;
+  // Sin ciclo indicado se usa el del filtro, o el de hoy si se ven todos
+  const getHarvesterName = (harvesterId: number, cicloId?: number | null) => {
+    const ciclo = cicloId !== undefined
+      ? cicloId
+      : /^\d+$/.test(filterCycle) ? Number(filterCycle) : cortadoras.cicloDeHoy;
+    return cortadoras.etiqueta(harvesterId, ciclo);
   };
 
   const getQualityType = (harvesterId: number) => {
@@ -568,7 +566,7 @@ function BoxesContent() {
                     <p className="text-4xl font-bold tracking-tight text-green-900 lg:text-5xl">
                       #{selectedBox.harvesterId}
                     </p>
-                    <p className="mt-1 text-xs text-green-700/70">{getHarvesterName(selectedBox.harvesterId)}</p>
+                    <p className="mt-1 text-xs text-green-700/70">{getHarvesterName(selectedBox.harvesterId, selectedBox.cycleId ?? null)}</p>
                   </div>
                 </div>
 

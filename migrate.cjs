@@ -73,6 +73,23 @@ async function migrate() {
       console.error('[Migration] 0031/0032 (invernaderos) fallo:', err.message);
     }
 
+    // ── Nombre de cada cortadora por ciclo (0033) ────────────────
+    // Tabla nueva y nada mas, en su propio try por la misma razon que la 0031.
+    // Sin filas aqui, todo sigue usando harvesters.customName como siempre.
+    try {
+      await conn.query(`CREATE TABLE IF NOT EXISTS harvesterCycleNames (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        cycleId INT NOT NULL,
+        harvesterNumber INT NOT NULL,
+        name VARCHAR(255) NOT NULL,
+        updatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY harvesterCycleNames_ciclo_numero (cycleId, harvesterNumber)
+      )`);
+      console.log('[Migration] 0033 (nombres de cortadoras por ciclo) OK');
+    } catch (err) {
+      console.error('[Migration] 0033 (nombres de cortadoras por ciclo) fallo:', err.message);
+    }
+
     // Obtener columnas actuales de la tabla users con info de DEFAULT
     const [cols] = await conn.query(
       "SELECT COLUMN_NAME, COLUMN_DEFAULT, IS_NULLABLE, DATA_TYPE, COLUMN_TYPE, EXTRA FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' ORDER BY ORDINAL_POSITION"

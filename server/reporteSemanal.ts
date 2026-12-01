@@ -284,9 +284,18 @@ export async function resumenCosechaSemana(desde: string, hasta: string): Promis
     LIMIT 10
   `)) as any;
 
+  // El nombre según el ciclo de sus cajas: el número cambia de persona entre
+  // temporadas. Sin nombres por ciclo capturados, sale el general de siempre.
+  const { cargarNombrador, ciclosPorCortadora } = await import("./cortadoras");
+  const { nombrador } = await cargarNombrador();
+  const ciclosDeCadaUna = await ciclosPorCortadora(desde, hasta);
   const porCortadora = (filasCortadora as any[]).map((f) => ({
     numero: Number(f.numero),
-    nombre: String(f.nombre || `Cortadora ${String(f.numero).padStart(2, "0")}`),
+    nombre: String(
+      nombrador.enCiclos(Number(f.numero), ciclosDeCadaUna.get(Number(f.numero)) ?? [null]) ||
+      f.nombre ||
+      `Cortadora ${String(f.numero).padStart(2, "0")}`
+    ),
     cajas: Number(f.cajas),
     kg: kg(f.kg),
   }));

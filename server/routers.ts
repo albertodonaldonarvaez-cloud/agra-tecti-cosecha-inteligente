@@ -1762,6 +1762,36 @@ export const appRouter = router({
         await db.upsertHarvester({ number: input.harvesterId, customName: input.customName });
         return { success: true };
       }),
+
+    // ── Nombres por ciclo (ver shared/cortadoras.ts) ──
+    // El número se reparte de nuevo cada temporada: cada ciclo puede llamar
+    // distinto a la misma cortadora. updateName de arriba sigue siendo el
+    // nombre general, el que usa un ciclo que no tenga los suyos.
+    nombresPorCiclo: protectedProcedure.query(async () => {
+      const { nombresPorCiclo } = await import("./cortadoras");
+      return await nombresPorCiclo();
+    }),
+
+    usoEnCiclo: protectedProcedure
+      .input(z.object({ cycleId: z.number() }))
+      .query(async ({ input }) => {
+        const { usoEnCiclo } = await import("./cortadoras");
+        return await usoEnCiclo(input.cycleId);
+      }),
+
+    setNombreEnCiclo: adminProcedure
+      .input(z.object({ cycleId: z.number(), harvesterNumber: z.number().int(), name: z.string().max(255) }))
+      .mutation(async ({ input }) => {
+        const { guardarNombreEnCiclo } = await import("./cortadoras");
+        return await guardarNombreEnCiclo(input.cycleId, input.harvesterNumber, input.name);
+      }),
+
+    copiarNombres: adminProcedure
+      .input(z.object({ desdeCicloId: z.number(), haciaCicloId: z.number() }))
+      .mutation(async ({ input }) => {
+        const { copiarNombres } = await import("./cortadoras");
+        return await copiarNombres(input.desdeCicloId, input.haciaCicloId);
+      }),
   }),
 
   usersAdmin: router({
@@ -2241,15 +2271,20 @@ export const appRouter = router({
           harvester.weight += box.weight;
         });
         
-        // Obtener nombres personalizados de cortadoras
-        const allHarvesters = await db.getAllHarvesters();
-        const harvesterStats = Array.from(harvesterMap.values()).map(stat => {
-          const harvesterInfo = allHarvesters.find(h => h.number === stat.harvesterId);
-          return {
-            ...stat,
-            harvesterName: harvesterInfo?.customName || null,
-          };
-        });
+        // Nombres de cortadoras según el ciclo de cada caja: el número se
+        // reparte de nuevo cada temporada (ver shared/cortadoras.ts)
+        const { cargarNombrador, diaLocal } = await import("./cortadoras");
+        const { nombrador, cicloDeDia } = await cargarNombrador();
+        const ciclosDeCadaUna = new Map<number, Set<number | null>>();
+        for (const box of boxes) {
+          const ciclos = ciclosDeCadaUna.get(box.harvesterId) ?? new Set<number | null>();
+          ciclos.add(cicloDeDia(diaLocal(box.submissionTime)));
+          ciclosDeCadaUna.set(box.harvesterId, ciclos);
+        }
+        const harvesterStats = Array.from(harvesterMap.values()).map(stat => ({
+          ...stat,
+          harvesterName: nombrador.enCiclos(stat.harvesterId, ciclosDeCadaUna.get(stat.harvesterId) ?? [null]),
+        }));
 
         // Estadísticas por hora del día (zona horaria de México UTC-6)
         const hourlyMap = new Map();
