@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { createHash } from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
 
@@ -29,9 +30,16 @@ export async function downloadPhoto(
     const urlParts = photoUrl.split('.');
     const extension = urlParts.length > 1 ? urlParts[urlParts.length - 1].split('?')[0] : 'jpg';
     
-    // Generar nombre de archivo seguro
+    // Generar nombre de archivo seguro.
+    //
+    // El código solo NO basta: el folio se reinicia en cada ciclo, así que la
+    // 01-000001 del ciclo nuevo se llamaría igual que la del pasado y, como
+    // abajo se reutiliza el archivo si ya existe, se quedaría con la foto
+    // vieja. Un pedazo del hash de la URL de Kobo la hace única por foto. Lo ya
+    // descargado conserva su nombre: las cajas viejas apuntan a él.
     const safeBoxCode = boxCode.replace(/[^a-zA-Z0-9-]/g, '_');
-    const fileName = `${safeBoxCode}.${extension}`;
+    const huella = createHash('sha1').update(photoUrl).digest('hex').slice(0, 10);
+    const fileName = `${safeBoxCode}_${huella}.${extension}`;
     const localPath = path.join(downloadDir, fileName);
 
     // Verificar si el archivo ya existe

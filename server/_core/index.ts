@@ -781,6 +781,16 @@ async function startServer() {
       console.error("Error al iniciar AutoSync:", err);
     });
 
+    // Cada caja en el ciclo que le toca por su fecha. El folio se reinicia en
+    // cada ciclo, y antes las cajas de Kobo se quedaban sin ciclo (o con el
+    // anterior) hasta el siguiente despliegue; también les regresa su código a
+    // las que se renombraron por chocar con otro ciclo.
+    import("../ciclosDeCajas").then(({ ponerAlDiaCiclosDeCajas }) => {
+      return ponerAlDiaCiclosDeCajas("arranque");
+    }).catch((err) => {
+      console.error("Error al poner al día el ciclo de las cajas:", err);
+    });
+
     // Descargar al servidor las fotos de KoboToolbox que aun no tienen copia
     // local. Revisa cada media hora por si quedaron cajas rezagadas.
     import("../koboPhotoStore").then(({ startPhotoArchive }) => {

@@ -754,8 +754,24 @@ export async function estadoDeCaja(codigo: string, cicloId?: number | null) {
     );
   }
 
+  // Sin ciclo indicado se pregunta por el de hoy. El folio se reinicia en cada
+  // ciclo: buscar en todos haría que la 07-000123 recién impresa saliera "ya
+  // pesada" por la de la cosecha pasada.
+  let ciclo = cicloId ?? null;
+  if (ciclo === null) {
+    const hoy = hoyMx();
+    const ciclos = (await db
+      .select({
+        id: productionCycles.id,
+        startDate: productionCycles.startDate,
+        endDate: productionCycles.endDate,
+      })
+      .from(productionCycles)) as CicloRango[];
+    ciclo = resolverCiclo(hoy, ciclos, hoy);
+  }
+
   const condiciones = [eq(boxes.boxCode, limpio), eq(boxes.archived, false)];
-  if (cicloId !== undefined && cicloId !== null) condiciones.push(eq(boxes.cycleId, cicloId));
+  if (ciclo !== null) condiciones.push(eq(boxes.cycleId, ciclo));
 
   const cajas = await db
     .select({
@@ -777,7 +793,7 @@ export async function estadoDeCaja(codigo: string, cicloId?: number | null) {
 
   return {
     codigo: limpio,
-    cicloId: cicloId ?? null,
+    cicloId: ciclo,
     pesada: cajas.length > 0,
     veces: cajas.length,
     cajas,

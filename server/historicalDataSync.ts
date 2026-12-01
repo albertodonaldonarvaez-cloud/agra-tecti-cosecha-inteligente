@@ -486,6 +486,12 @@ export async function processHistoricalExcelFile(
   console.log(`\n✅ [HISTÓRICO] Procesamiento completado`);
   console.log(`   Total: ${totalRows} | Nuevos: ${successRows} | Omitidos: ${skippedRows} | Errores: ${errorRows}`);
 
+  // Cada caja nueva al ciclo que le toca por su fecha (el folio se reinicia por ciclo)
+  if (newBoxes > 0) {
+    const { ponerAlDiaCiclosDeCajas } = await import("./ciclosDeCajas");
+    await ponerAlDiaCiclosDeCajas("carga histórica");
+  }
+
   return {
     batchId,
     totalRows,

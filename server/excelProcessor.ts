@@ -435,6 +435,12 @@ export async function processExcelFile(
   console.log(`\n✅ Procesamiento completado`);
   console.log(`   Total: ${totalRows} | Exitosos: ${successRows} | Errores: ${errorRows}`);
 
+  // Cada caja nueva al ciclo que le toca por su fecha (el folio se reinicia por ciclo)
+  if (newBoxes > 0) {
+    const { ponerAlDiaCiclosDeCajas } = await import("./ciclosDeCajas");
+    await ponerAlDiaCiclosDeCajas("carga de Excel");
+  }
+
   return {
     batchId,
     totalRows,

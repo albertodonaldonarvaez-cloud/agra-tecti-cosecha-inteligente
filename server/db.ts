@@ -661,23 +661,42 @@ export async function getBoxesForEditor(params: {
   const db = await getDb();
   if (!db) return { boxes: [], total: 0, page: params.page, pageSize: params.pageSize, totalPages: 0 };
   
-  const { desc, asc, and, like, count, inArray, eq } = await import("drizzle-orm");
+  const { desc, asc, and, like, count, inArray, eq, sql } = await import("drizzle-orm");
   const offset = (params.page - 1) * params.pageSize;
-  
+
+  // Duplicada = otra caja activa con el mismo código EN SU MISMO CICLO. Con el
+  // folio reiniciándose por ciclo, la 01-000001 de la cosecha pasada y la de
+  // la nueva son dos etiquetas distintas y no se marcan. `<=>` empareja las
+  // que no caen en ningún ciclo entre ellas.
+  const duplicadaEnSuCiclo = sql`EXISTS (
+    SELECT 1 FROM boxes b2
+    WHERE b2.archived = 0
+      AND b2.boxCode = ${boxes.boxCode}
+      AND b2.cycleId <=> ${boxes.cycleId}
+      AND b2.id <> ${boxes.id}
+  )`;
+
   // Construir condiciones de filtro
   const conditions = [];
-  
+
   // Siempre excluir cajas archivadas
   conditions.push(eq(boxes.archived, false));
-  
+
   // Búsqueda por código de caja
   if (params.search && params.search.trim() !== '') {
     conditions.push(like(boxes.boxCode, `%${params.search.trim()}%`));
   }
-  
+
   // Filtro de errores
-  if (params.filterError === 'duplicates' && params.duplicateCodes && params.duplicateCodes.length > 0) {
-    conditions.push(inArray(boxes.boxCode, params.duplicateCodes));
+  if (params.filterError === 'duplicates') {
+    if (params.duplicateCodes && params.duplicateCodes.length > 0) {
+      // La lista de códigos acota con el índice; el EXISTS deja solo las que
+      // chocan dentro de su ciclo.
+      conditions.push(inArray(boxes.boxCode, params.duplicateCodes));
+      conditions.push(duplicadaEnSuCiclo);
+    } else {
+      conditions.push(sql`1 = 0`); // sin duplicados no hay nada que enseñar
+    }
   } else if (params.filterError === 'no_polygon' && params.parcelsWithoutPolygon && params.parcelsWithoutPolygon.length > 0) {
     conditions.push(inArray(boxes.parcelCode, params.parcelsWithoutPolygon));
   } else if (params.filterError === 'overweight') {
@@ -722,15 +741,30 @@ export async function getBoxesForEditor(params: {
     submissionTime: boxes.submissionTime,
     latitude: boxes.latitude,
     longitude: boxes.longitude,
+    duplicadaEnSuCiclo: sql<number>`${duplicadaEnSuCiclo}`.as('duplicadaEnSuCiclo'),
+    // Igual que en el listado de cajas: el día como lo ve MySQL, para que el
+    // ciclo que se muestra sea el mismo con el que se compararon los códigos.
+    dia: sql<string>`DATE_FORMAT(${boxes.submissionTime}, '%Y-%m-%d')`.as('dia'),
   })
     .from(boxes)
     .where(whereClause)
     .orderBy(sortFn(orderByColumn))
     .limit(params.pageSize)
     .offset(offset);
-  
+
+  const ciclos = await getCiclosDeCajas();
+  const nombres = new Map(ciclos.map((c) => [c.id, c.name]));
+
   return {
-    boxes: data,
+    boxes: data.map(({ dia, duplicadaEnSuCiclo: dup, ...caja }) => {
+      const cycleId = cicloDeFecha(dia, ciclos);
+      return {
+        ...caja,
+        cycleId,
+        cycleName: cycleId === null ? null : nombres.get(cycleId) ?? null,
+        isDuplicate: Number(dup) > 0,
+      };
+    }),
     total,
     page: params.page,
     pageSize: params.pageSize,
@@ -1093,7 +1127,19 @@ export async function autoResolveDuplicates() {
   
   const renamed: { id: number; oldCode: string; newCode: string; reason: string }[] = [];
   const archived: { id: number; code: string; reason: string }[] = [];
-  
+
+  // 0. Antes de comparar nada, cada caja en el ciclo que le toca por su fecha.
+  //    Agrupar con un ciclo atrasado es justo lo que renombraba cajas del
+  //    ciclo nuevo; y las que ya se renombraron así recuperan su código.
+  const { ponerAlDiaCiclosDeCajas } = await import("./ciclosDeCajas");
+  const { devueltas } = await ponerAlDiaCiclosDeCajas("auto-resolución");
+  const restored = devueltas.map((d) => ({
+    id: d.id,
+    oldCode: d.de,
+    newCode: d.a,
+    reason: "Su código es de otro ciclo: cada ciclo empieza su numeración desde cero",
+  }));
+
   // 1. Obtener todos los códigos duplicados (no archivados)
   //
   // OJO CON EL CICLO. Esta rutina la llama koboSync sola después de cada
@@ -1117,7 +1163,14 @@ export async function autoResolveDuplicates() {
   }));
 
   if (duplicates.length === 0) {
-    return { renamed, archived, message: "No se encontraron duplicados para resolver." };
+    return {
+      renamed,
+      archived,
+      restored,
+      message: restored.length > 0
+        ? `${restored.length} caja(s) recuperaron su código. No hay duplicados dentro de un mismo ciclo.`
+        : "No se encontraron duplicados para resolver.",
+    };
   }
 
   // 2. Para cada código duplicado, obtener todas las cajas de ESE ciclo con ese
@@ -1257,10 +1310,12 @@ export async function autoResolveDuplicates() {
     }
   }
   
-  const message = `Auto-resolución completada: ${renamed.length} renombradas, ${archived.length} archivadas.`;
+  const message =
+    `Auto-resolución completada: ${renamed.length} renombradas, ${archived.length} archivadas` +
+    (restored.length > 0 ? `, ${restored.length} recuperaron su código.` : ".");
   console.log(`🔧 ${message}`);
-  
-  return { renamed, archived, message };
+
+  return { renamed, archived, restored, message };
 }
 
 

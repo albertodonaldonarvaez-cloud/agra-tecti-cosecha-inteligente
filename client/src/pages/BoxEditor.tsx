@@ -41,6 +41,11 @@ interface Box {
   submissionTime: Date;
   latitude: string | null;
   longitude: string | null;
+  /** El ciclo que le toca por su fecha (el folio se reinicia en cada uno) */
+  cycleId?: number | null;
+  cycleName?: string | null;
+  /** Hay otra caja con su código dentro de su mismo ciclo */
+  isDuplicate?: boolean;
 }
 
 interface ArchivedBox {
@@ -349,10 +354,14 @@ export default function BoxEditor() {
     onSuccess: (data) => {
       setAutoResolveResult(data);
       setShowAutoResolveResult(true);
-      if (data.renamed.length === 0 && data.archived.length === 0) {
+      const recuperadas = data.restored?.length ?? 0;
+      if (data.renamed.length === 0 && data.archived.length === 0 && recuperadas === 0) {
         toast.info("No se encontraron duplicados para resolver");
       } else {
-        toast.success(`${data.renamed.length} renombradas, ${data.archived.length} archivadas`);
+        toast.success(
+          `${data.renamed.length} renombradas, ${data.archived.length} archivadas` +
+            (recuperadas > 0 ? `, ${recuperadas} recuperaron su código` : ""),
+        );
       }
       refetch();
       refetchArchived();
@@ -562,7 +571,9 @@ export default function BoxEditor() {
 
   // Verificar si una caja tiene errores
   const hasError = useCallback((box: Box) => {
-    const isDuplicate = duplicateCodes.includes(box.boxCode);
+    // El servidor ya compara dentro del ciclo de la caja: el mismo código en
+    // otra cosecha es otra etiqueta, no un duplicado.
+    const isDuplicate = box.isDuplicate ?? duplicateCodes.includes(box.boxCode);
     const hasNoPolygon = parcelsWithoutPolygon.includes(box.parcelCode);
     const isOverweight = box.weight > 15000; // > 15 kg
     return { isDuplicate, hasNoPolygon, isOverweight, hasAnyError: isDuplicate || hasNoPolygon || isOverweight };
@@ -948,13 +959,19 @@ export default function BoxEditor() {
                                     className="h-8 text-sm w-28"
                                   />
                                 ) : (
-                                  <div className="flex items-center gap-1">
-                                    <span className={`font-mono text-sm font-semibold ${errors.isDuplicate ? 'text-red-700' : 'text-green-900'}`}>
-                                      {box.boxCode}
-                                    </span>
-                                    {errors.isDuplicate && (
-                                      <span title="Código duplicado"><AlertTriangle className="h-4 w-4 text-red-500" /></span>
-                                    )}
+                                  <div>
+                                    <div className="flex items-center gap-1">
+                                      <span className={`font-mono text-sm font-semibold ${errors.isDuplicate ? 'text-red-700' : 'text-green-900'}`}>
+                                        {box.boxCode}
+                                      </span>
+                                      {errors.isDuplicate && (
+                                        <span title="Código repetido dentro de su mismo ciclo"><AlertTriangle className="h-4 w-4 text-red-500" /></span>
+                                      )}
+                                    </div>
+                                    {/* El mismo código existe en otros ciclos: esto dice de cuál es */}
+                                    <div className="text-[11px] text-gray-500">
+                                      {(box as Box).cycleName ?? "Sin ciclo"}
+                                    </div>
                                   </div>
                                 )}
                               </td>
@@ -1585,7 +1602,28 @@ export default function BoxEditor() {
           {autoResolveResult && (
             <div className="py-4 space-y-4">
               <p className="text-sm text-gray-700">{autoResolveResult.message}</p>
-              
+
+              {/* Se habían renombrado solo porque otro ciclo tenía el mismo número */}
+              {(autoResolveResult.restored?.length ?? 0) > 0 && (
+                <div>
+                  <h4 className="font-semibold text-blue-800 mb-2">
+                    Recuperaron su código ({autoResolveResult.restored.length})
+                  </h4>
+                  <p className="text-xs text-gray-500 mb-2">
+                    Cada ciclo empieza su numeración desde cero, así que el mismo código en otro ciclo no es un duplicado.
+                  </p>
+                  <div className="space-y-1 max-h-40 overflow-auto">
+                    {autoResolveResult.restored.map((r: any, i: number) => (
+                      <div key={i} className="text-sm bg-blue-50 p-2 rounded flex items-center gap-2">
+                        <span className="font-mono text-gray-500 line-through">{r.oldCode}</span>
+                        <span className="text-gray-400">&rarr;</span>
+                        <span className="font-mono text-blue-700 font-semibold">{r.newCode}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {autoResolveResult.renamed.length > 0 && (
                 <div>
                   <h4 className="font-semibold text-green-800 mb-2">
@@ -1620,11 +1658,11 @@ export default function BoxEditor() {
                 </div>
               )}
               
-              {autoResolveResult.renamed.length === 0 && autoResolveResult.archived.length === 0 && (
+              {autoResolveResult.renamed.length === 0 && autoResolveResult.archived.length === 0 && (autoResolveResult.restored?.length ?? 0) === 0 && (
                 <div className="text-center py-4">
                   <CheckSquare className="mx-auto mb-2 h-12 w-12 text-green-400" />
                   <p className="text-green-700 font-medium">No se encontraron duplicados para resolver</p>
-                  <p className="text-sm text-gray-500">Todas las cajas tienen códigos únicos</p>
+                  <p className="text-sm text-gray-500">Ningún código se repite dentro de su mismo ciclo</p>
                 </div>
               )}
             </div>
@@ -1720,6 +1758,9 @@ export default function BoxEditor() {
                           <span className="font-mono font-bold text-lg text-gray-900">
                             {box.boxCode}
                           </span>
+                          {(box as Box).cycleName !== undefined && (
+                            <span className="text-xs text-gray-500">{(box as Box).cycleName ?? "Sin ciclo"}</span>
+                          )}
                           <Button
                             size="sm"
                             variant="ghost"

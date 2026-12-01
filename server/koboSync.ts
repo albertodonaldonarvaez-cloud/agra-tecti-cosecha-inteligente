@@ -214,6 +214,14 @@ export async function processKoboData(data: KoboData) {
     }
   }
 
+  // Las cajas nuevas entran sin ciclo. Se les pone el que les toca por su
+  // fecha ANTES de que nadie compare códigos: el folio se reinicia en cada
+  // ciclo y sin esto la 01-000001 nueva choca con la de otra cosecha.
+  if (processedCount > 0) {
+    const { ponerAlDiaCiclosDeCajas } = await import("./ciclosDeCajas");
+    await ponerAlDiaCiclosDeCajas("sincronización de Kobo");
+  }
+
   return {
     success: true,
     processedCount,

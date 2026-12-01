@@ -651,7 +651,9 @@ export async function expedienteEtiqueta(codigo: string, cicloId?: number) {
         FROM labelPrintHistory
         WHERE harvesterNumber = ${partes.cortadora}
           AND folioStart <= ${partes.folio} AND folioEnd >= ${partes.folio}
-        ORDER BY printedAt DESC LIMIT 1
+        -- El mismo rango de folios existe en cada ciclo: primero el lote del
+        -- ciclo que se pregunta, y solo si no hay, el más reciente de otro.
+        ORDER BY (cycleId <=> ${ciclo}) DESC, printedAt DESC LIMIT 1
       `),
     );
     if (lotes.length === 0) {

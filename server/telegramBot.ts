@@ -15,6 +15,8 @@ interface TelegramConfig {
 interface AutoResolveResult {
   renamed: { id: number; oldCode: string; newCode: string; reason: string }[];
   archived: { id: number; code: string; reason: string }[];
+  /** Las que se habían renombrado solo por chocar con otro ciclo */
+  restored?: { id: number; oldCode: string; newCode: string; reason: string }[];
   message: string;
 }
 
@@ -27,7 +29,7 @@ interface SyncSummary {
 }
 
 interface DatabaseIssues {
-  duplicateBoxes: { boxCode: string; count: number }[];
+  duplicateBoxes: { boxCode: string; count: number; ciclo: string | null }[];
   heavyBoxes: { boxCode: string; weight: number; parcelName: string }[];
   parcelsWithoutPolygon: { code: string; name: string; boxCount: number }[];
   totalDuplicates: number;
@@ -99,27 +101,31 @@ async function getDatabaseIssues(): Promise<DatabaseIssues | null> {
   if (!db) return null;
 
   try {
-    // 1. Códigos de caja duplicados (mismo código, diferente fecha, no archivados)
+    // 1. Códigos de caja duplicados DENTRO DE UN MISMO CICLO (no archivados).
+    //    El folio se reinicia en cada ciclo: el mismo código en dos cosechas
+    //    son dos etiquetas distintas, no un duplicado.
     const duplicatesResult = await db.execute(sql`
-      SELECT boxCode, COUNT(*) as cnt 
-      FROM boxes 
-      WHERE archived = 0 AND manuallyEdited = 0
-      GROUP BY boxCode 
-      HAVING cnt > 1 
-      ORDER BY cnt DESC 
+      SELECT b.boxCode, c.name AS ciclo, COUNT(*) as cnt
+      FROM boxes b
+      LEFT JOIN productionCycles c ON c.id = b.cycleId
+      WHERE b.archived = 0 AND b.manuallyEdited = 0
+      GROUP BY b.cycleId, b.boxCode, c.name
+      HAVING cnt > 1
+      ORDER BY cnt DESC
       LIMIT 10
     `);
     const duplicateBoxes = (duplicatesResult[0] as any[]).map((r: any) => ({
       boxCode: r.boxCode,
       count: Number(r.cnt),
+      ciclo: r.ciclo ?? null,
     }));
-    
+
     // Total de duplicados
     const totalDupResult = await db.execute(sql`
       SELECT COUNT(*) as total FROM (
-        SELECT boxCode FROM boxes 
+        SELECT boxCode FROM boxes
         WHERE archived = 0 AND manuallyEdited = 0
-        GROUP BY boxCode HAVING COUNT(*) > 1
+        GROUP BY cycleId, boxCode HAVING COUNT(*) > 1
       ) as dups
     `);
     const totalDuplicates = Number((totalDupResult[0] as any[])[0]?.total || 0);
@@ -227,11 +233,25 @@ function buildSyncMessage(summary: SyncSummary, issues: DatabaseIssues | null): 
   // === SECCIÓN DEL AUTO-RESOLVEDOR DE DUPLICADOS ===
   const resolve = summary.autoResolveResult;
   if (resolve) {
-    const hasActions = resolve.renamed.length > 0 || resolve.archived.length > 0;
-    
+    const recuperadas = resolve.restored ?? [];
+    const hasActions = resolve.renamed.length > 0 || resolve.archived.length > 0 || recuperadas.length > 0;
+
     if (hasActions) {
       msg += `🔧 <b>Auto-Resolución de Duplicados</b>\n`;
       msg += `━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+    }
+
+    // Cajas que recuperaron su código (el mismo número era de otro ciclo)
+    if (recuperadas.length > 0) {
+      msg += `↩️ <b>Recuperaron su código: ${recuperadas.length}</b>\n`;
+      msg += `    <i>Cada ciclo numera desde cero; el mismo código en otro ciclo no es duplicado</i>\n`;
+      for (const r of recuperadas.slice(0, 8)) {
+        msg += `  • ${r.oldCode} → ${r.newCode}\n`;
+      }
+      if (recuperadas.length > 8) {
+        msg += `  ... y ${recuperadas.length - 8} más\n`;
+      }
+      msg += `\n`;
     }
 
     // Cajas renombradas (días distintos)
@@ -283,7 +303,8 @@ function buildSyncMessage(summary: SyncSummary, issues: DatabaseIssues | null): 
     if (issues.totalDuplicates > 0) {
       msg += `🔴 <b>Códigos Duplicados: ${issues.totalDuplicates}</b>\n`;
       for (const dup of issues.duplicateBoxes.slice(0, 5)) {
-        msg += `  • ${dup.boxCode} (${dup.count}x)\n`;
+        const ciclo = dup.ciclo ? ` · ${dup.ciclo.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}` : "";
+        msg += `  • ${dup.boxCode} (${dup.count}x)${ciclo}\n`;
       }
       if (issues.totalDuplicates > 5) {
         msg += `  ... y ${issues.totalDuplicates - 5} más\n`;

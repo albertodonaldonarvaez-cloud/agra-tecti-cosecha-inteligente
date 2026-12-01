@@ -1259,7 +1259,11 @@ export const appRouter = router({
             updatedAt: new Date(),
           })
           .where(eq(boxes.id, input.id));
-        
+
+        // Si se le cambió la fecha, puede haber cambiado de ciclo
+        const { sincronizarCiclosDeCajas } = await import("./ciclosDeCajas");
+        await sincronizarCiclosDeCajas().catch((e) => console.error("[CiclosDeCajas] tras editar caja:", e?.message));
+
         return { success: true };
       }),
 
@@ -2863,6 +2867,11 @@ export const appRouter = router({
           createdByUserId: ctx.user!.id,
         });
 
+        // Las cajas desde el arranque del ciclo nuevo dejan de ser del anterior:
+        // su numeración empieza de cero y solo la fecha dice de cuál son.
+        const { ponerAlDiaCiclosDeCajas } = await import("./ciclosDeCajas");
+        await ponerAlDiaCiclosDeCajas("ciclo nuevo");
+
         return {
           success: true,
           id: Number((result as any)[0].insertId),
@@ -2910,6 +2919,12 @@ export const appRouter = router({
         }
 
         await drizzle.update(productionCycles).set(updateData).where(eq(productionCycles.id, id));
+
+        // Cambiar las fechas de un ciclo cambia de qué ciclo es cada caja
+        if (updateData.startDate !== undefined || updateData.endDate !== undefined) {
+          const { ponerAlDiaCiclosDeCajas } = await import("./ciclosDeCajas");
+          await ponerAlDiaCiclosDeCajas("fechas de ciclo");
+        }
         return { success: true };
       }),
 
@@ -2919,6 +2934,8 @@ export const appRouter = router({
         const drizzle = await getDb();
         if (!drizzle) throw new Error("Base de datos no disponible");
         await drizzle.delete(productionCycles).where(eq(productionCycles.id, input.id));
+        const { ponerAlDiaCiclosDeCajas } = await import("./ciclosDeCajas");
+        await ponerAlDiaCiclosDeCajas("ciclo borrado");
         return { success: true };
       }),
   }),
