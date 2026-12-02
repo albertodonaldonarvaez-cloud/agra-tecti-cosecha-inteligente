@@ -771,13 +771,19 @@ async function migrate() {
     // codigos a media cosecha. Por eso su contador arranca en el folio mas
     // alto que se haya impreso jamas — nunca por debajo de nada ya emitido.
     //
-    // Es una decision de transicion y va aqui, una sola vez. Los ciclos que se
-    // abran despues no pasan por este camino: nacen en cero, que es el
-    // reinicio que se pidio.
+    // OJO: esto corre en CADA arranque, no una sola vez. Antes sembraba con el
+    // folio mas alto de TODA la historia, y en cuanto se abria un ciclo nuevo
+    // el siguiente despliegue le heredaba la numeracion del pasado en vez de
+    // dejarlo en cero. Ahora siembra con lo impreso DENTRO del ciclo, que es
+    // la misma regla de server/etiquetas.ts (apartarFolios):
     //
-    // Va junto con el codigo que la usa, no antes: si se hubiera sembrado en
-    // la 0027 y la fase 2 tardara semanas, se habria seguido imprimiendo por
-    // el camino viejo y el contador habria quedado atrasado.
+    //   · el ciclo de la transicion imprimio sus etiquetas con los folios
+    //     globales, asi que su propio maximo es por donde iba: no repite nada;
+    //   · un ciclo nuevo no ha impreso nada y nace en cero, que es el
+    //     reinicio que se pidio.
+    //
+    // Los contadores que ya se habian heredado de mas los regresa a cero
+    // server/etiquetas.ts (repararContadoresHeredados) al arrancar.
     const [ciclosAbiertos] = await conn.query(`
       SELECT id, name FROM productionCycles
       WHERE startDate <= ? AND COALESCE(endDate, ?) >= ?
@@ -792,8 +798,8 @@ async function migrate() {
       // migracion no puede echar la cuenta para atras.
       const [siembra] = await conn.query(`
         INSERT IGNORE INTO labelFolioCounters (cycleId, lastFolio)
-        SELECT ?, COALESCE(MAX(folioEnd), 0) FROM labelPrintHistory
-      `, [ciclo.id]);
+        SELECT ?, COALESCE(MAX(folioEnd), 0) FROM labelPrintHistory WHERE cycleId = ?
+      `, [ciclo.id, ciclo.id]);
 
       const [contador] = await conn.query(
         "SELECT lastFolio FROM labelFolioCounters WHERE cycleId = ?", [ciclo.id]

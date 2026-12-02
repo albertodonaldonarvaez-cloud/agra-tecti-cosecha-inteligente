@@ -791,6 +791,15 @@ async function startServer() {
       console.error("Error al poner al día el ciclo de las cajas:", err);
     });
 
+    // El folio de cada ciclo empieza en cero. Los ciclos que heredaron la
+    // numeración del pasado (la siembra de la migración 0028 se repetía en
+    // cada despliegue) vuelven a cero aquí.
+    import("../etiquetas").then(({ repararContadoresHeredados }) => {
+      return repararContadoresHeredados();
+    }).catch((err) => {
+      console.error("Error al revisar los contadores de folios:", err?.message ?? err);
+    });
+
     // Descargar al servidor las fotos de KoboToolbox que aun no tienen copia
     // local. Revisa cada media hora por si quedaron cajas rezagadas.
     import("../koboPhotoStore").then(({ startPhotoArchive }) => {

@@ -22,6 +22,8 @@ import {
   LOTE_MAXIMO,
   PLANTILLA_TSPL,
   plantillaImpresion,
+  primerFolioLibre,
+  contadoresHeredados,
   type EstadoEtiqueta,
 } from "./etiquetas";
 
@@ -190,5 +192,65 @@ describe("plantilla de impresión", () => {
       .replace("{{codigo}}", armarCodigo(7, 123));
     expect(salida).not.toMatch(/\{\{/);
     expect(salida).toContain("07-000123");
+  });
+});
+
+describe("cada ciclo numera desde cero", () => {
+  it("sin nada adelante, el folio sigue donde va el contador", () => {
+    expect(primerFolioLibre(1, 100, [])).toBe(1);
+    expect(primerFolioLibre(51, 10, [{ folioStart: 1, folioEnd: 50 }])).toBe(51);
+  });
+
+  it("brinca el bloque que el ciclo ya imprimió con la numeración heredada", () => {
+    const heredado = [{ folioStart: 150001, folioEnd: 150500 }];
+    // Lejos del bloque: nada cambia
+    expect(primerFolioLibre(1, 100, heredado)).toBe(1);
+    // Un lote que lo tocaría arranca justo después
+    expect(primerFolioLibre(149950, 100, heredado)).toBe(150501);
+    // Varios lotes seguidos dentro del bloque, incluido uno cancelado
+    expect(
+      primerFolioLibre(150001, 10, [
+        { folioStart: 150201, folioEnd: 150300 },
+        { folioStart: 150001, folioEnd: 150200 },
+      ]),
+    ).toBe(150301);
+  });
+
+  it("un hueco donde sí cabe el lote se aprovecha", () => {
+    expect(
+      primerFolioLibre(1, 10, [
+        { folioStart: 5, folioEnd: 8 },
+        { folioStart: 30, folioEnd: 40 },
+      ]),
+    ).toBe(9);
+  });
+
+  const ciclo = (c: Partial<Parameters<typeof contadoresHeredados>[0][number]>) => ({
+    cycleId: 1,
+    nombre: "Ciclo",
+    lastFolio: 0,
+    primerFolio: null,
+    lotesViejos: 0,
+    ...c,
+  });
+
+  it("detecta el ciclo nuevo que heredó el folio del pasado", () => {
+    // Sin haber impreso nada ya iba en 150000
+    expect(contadoresHeredados([ciclo({ cycleId: 2, lastFolio: 150000 })])).toHaveLength(1);
+    // Ya imprimió con la numeración heredada
+    expect(
+      contadoresHeredados([ciclo({ cycleId: 2, lastFolio: 150500, primerFolio: 150001 })]),
+    ).toHaveLength(1);
+  });
+
+  it("no toca el ciclo de la transición, que imprimió por el camino viejo", () => {
+    expect(
+      contadoresHeredados([ciclo({ lastFolio: 150000, primerFolio: 120001, lotesViejos: 40 })]),
+    ).toEqual([]);
+  });
+
+  it("no toca un ciclo que ya numera desde cero, ni uno que no ha empezado", () => {
+    expect(contadoresHeredados([ciclo({ lastFolio: 800, primerFolio: 1 })])).toEqual([]);
+    expect(contadoresHeredados([ciclo({ lastFolio: 0 })])).toEqual([]);
   });
 });

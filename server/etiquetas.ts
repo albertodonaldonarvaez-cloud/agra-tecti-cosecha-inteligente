@@ -94,6 +94,34 @@ export function calcularRango(
   return { folioStart: ultimoFolio + 1, folioEnd: ultimoFolio + cantidad };
 }
 
+/**
+ * El primer folio desde `desde` donde caben `cantidad` sin pisar un lote ya
+ * impreso EN ESTE CICLO.
+ *
+ * En la operación normal no hay nada adelante del contador y devuelve `desde`
+ * tal cual. Existe por los ciclos que heredaron la numeración del pasado: ya
+ * imprimieron, digamos, del 150001 al 150500, y su contador volvió a cero.
+ * Cuando la cuenta nueva llegue ahí, brinca ese bloque en vez de repetirlo.
+ *
+ * `usados` son rangos inclusivos; los cancelados cuentan igual, porque un folio
+ * quemado no se reutiliza.
+ */
+export function primerFolioLibre(
+  desde: number,
+  cantidad: number,
+  usados: { folioStart: number; folioEnd: number }[],
+): number {
+  let inicio = desde;
+  const orden = [...usados].sort((a, b) => a.folioStart - b.folioStart);
+  for (const r of orden) {
+    const fin = inicio + cantidad - 1;
+    if (r.folioEnd < inicio) continue;
+    if (r.folioStart > fin) break; // ordenados: ninguno de los que siguen estorba
+    inicio = r.folioEnd + 1;
+  }
+  return inicio;
+}
+
 /** Revisa lo que se puede revisar antes de tocar la base. */
 export function validarPeticion(cortadora: number, cantidad: number, ultimoFolio: number): void {
   if (!Number.isInteger(cortadora) || cortadora < 1 || cortadora > 99) {
@@ -297,6 +325,84 @@ export async function ciclosParaImprimir(limite = 6): Promise<CicloParaImprimir[
   });
 }
 
+// ─────────────────── contadores que heredaron la numeración ───────────────────
+
+export interface ContadorDeCiclo {
+  cycleId: number;
+  nombre: string;
+  lastFolio: number;
+  /** El folio más bajo impreso en el ciclo; null si no ha impreso nada */
+  primerFolio: number | null;
+  /** Lotes impresos por el camino viejo (antes del reparto por servidor): no tienen etiqueta por folio */
+  lotesViejos: number;
+}
+
+/**
+ * Qué contadores se quedaron con la numeración del ciclo pasado.
+ *
+ * La siembra de la migración 0028 corría en cada despliegue y le ponía al
+ * ciclo de hoy el folio más alto de toda la historia. Era para el ciclo que ya
+ * venía corriendo cuando el servidor empezó a repartir folios; pero en cuanto
+ * se abría un ciclo nuevo, el siguiente despliegue se lo heredaba también.
+ *
+ * Se distinguen por los datos, no por fechas ni por orden de alta:
+ *   · el ciclo de la transición tiene lotes del camino viejo (sin renglón por
+ *     etiqueta), y su numeración continuada es legítima: no se toca;
+ *   · un ciclo abierto después no puede tenerlos. Si su contador va adelante
+ *     sin que su numeración haya empezado en 1, la heredó.
+ */
+export function contadoresHeredados(contadores: ContadorDeCiclo[]): ContadorDeCiclo[] {
+  return contadores.filter(
+    (c) =>
+      c.lastFolio > 0 &&
+      c.lotesViejos === 0 &&
+      (c.primerFolio === null || c.primerFolio > 1),
+  );
+}
+
+/**
+ * Regresa a cero los contadores heredados. Las etiquetas que ya se imprimieron
+ * con la numeración continuada siguen valiendo: el reparto las brinca si la
+ * cuenta nueva llega hasta ellas (ver primerFolioLibre).
+ */
+export async function repararContadoresHeredados(): Promise<ContadorDeCiclo[]> {
+  const db = await baseDeDatos();
+  const contadores = filas<any>(
+    await db.execute(sql`
+      SELECT f.cycleId, f.lastFolio, c.name AS nombre,
+             (SELECT MIN(h.folioStart) FROM labelPrintHistory h WHERE h.cycleId = f.cycleId) AS primerFolio,
+             (SELECT COUNT(*) FROM labelPrintHistory h
+               WHERE h.cycleId = f.cycleId
+                 AND NOT EXISTS (SELECT 1 FROM labels l WHERE l.batchId = h.id)) AS lotesViejos
+      FROM labelFolioCounters f
+      JOIN productionCycles c ON c.id = f.cycleId
+    `),
+  ).map((r) => ({
+    cycleId: Number(r.cycleId),
+    nombre: String(r.nombre),
+    lastFolio: Number(r.lastFolio),
+    primerFolio: r.primerFolio === null ? null : Number(r.primerFolio),
+    lotesViejos: Number(r.lotesViejos),
+  }));
+
+  const reparados: ContadorDeCiclo[] = [];
+  for (const c of contadoresHeredados(contadores)) {
+    // Solo si sigue igual: si alguien imprimió en este instante, se respeta
+    const resultado: any = await db.execute(sql`
+      UPDATE labelFolioCounters SET lastFolio = 0
+      WHERE cycleId = ${c.cycleId} AND lastFolio = ${c.lastFolio}
+    `);
+    const cabecera = Array.isArray(resultado) ? resultado[0] : resultado;
+    if (Number(cabecera?.affectedRows ?? 0) > 0) {
+      reparados.push(c);
+      console.log(
+        `[Folios] "${c.nombre}" venía con la numeración del ciclo pasado (iba en ${c.lastFolio}): vuelve a empezar desde cero`,
+      );
+    }
+  }
+  return reparados;
+}
+
 // ─────────────────────────── reparto de folios ───────────────────────────
 
 export interface EtiquetaAsignada {
@@ -395,7 +501,17 @@ export async function apartarFolios(params: {
         sql`SELECT lastFolio FROM labelFolioCounters WHERE cycleId = ${ciclo.id} FOR UPDATE`,
       ),
     );
-    const ultimoFolio = Number(actual[0]?.lastFolio ?? 0);
+    const contador = Number(actual[0]?.lastFolio ?? 0);
+
+    // Lo que este ciclo ya imprimió por delante del contador. Normalmente nada;
+    // ver primerFolioLibre.
+    const adelante = filas<{ folioStart: number; folioEnd: number }>(
+      await tx.execute(sql`
+        SELECT folioStart, folioEnd FROM labelPrintHistory
+        WHERE cycleId = ${ciclo.id} AND folioEnd > ${contador}
+      `),
+    ).map((r) => ({ folioStart: Number(r.folioStart), folioEnd: Number(r.folioEnd) }));
+    const ultimoFolio = primerFolioLibre(contador + 1, Math.max(params.cantidad, 1), adelante) - 1;
 
     validarPeticion(params.cortadora, params.cantidad, ultimoFolio);
     const { folioStart, folioEnd } = calcularRango(ultimoFolio, params.cantidad);
