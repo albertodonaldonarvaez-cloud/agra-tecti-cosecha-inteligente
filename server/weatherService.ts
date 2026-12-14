@@ -55,6 +55,8 @@ export interface WeatherData {
   temperatureMax: number;
   temperatureMin: number;
   temperatureMean: number;
+  /** Lluvia del día en mm; null si el servicio no la trae. Antes no se pedía y quien la leía recibía siempre 0. */
+  precipitation?: number | null;
 }
 
 export interface CurrentWeather {
@@ -143,7 +145,7 @@ export async function getWeatherData(
           try {
             const forecastUrl = `https://api.open-meteo.com/v1/forecast?` +
               `latitude=${latitude}&longitude=${longitude}&` +
-              `daily=temperature_2m_max,temperature_2m_min,temperature_2m_mean&` +
+              `daily=temperature_2m_max,temperature_2m_min,temperature_2m_mean,precipitation_sum&` +
               `past_days=16&forecast_days=16&` +
               `timezone=${encodeURIComponent(timezone)}`;
             
@@ -162,6 +164,7 @@ export async function getWeatherData(
                   temperatureMax: data.daily.temperature_2m_max[i],
                   temperatureMin: data.daily.temperature_2m_min[i],
                   temperatureMean: data.daily.temperature_2m_mean[i],
+                  precipitation: data.daily.precipitation_sum?.[i] ?? null,
                 });
               }
             }
@@ -187,7 +190,7 @@ export async function getWeatherData(
             const archiveUrl = `https://archive-api.open-meteo.com/v1/archive?` +
               `latitude=${latitude}&longitude=${longitude}&` +
               `start_date=${startDate}&end_date=${archiveEndDate}&` +
-              `daily=temperature_2m_max,temperature_2m_min,temperature_2m_mean&` +
+              `daily=temperature_2m_max,temperature_2m_min,temperature_2m_mean,precipitation_sum&` +
               `timezone=${encodeURIComponent(timezone)}`;
             
             const response = await fetchWithTimeout(archiveUrl, 15000);
@@ -203,6 +206,7 @@ export async function getWeatherData(
                 temperatureMax: data.daily.temperature_2m_max[i],
                 temperatureMin: data.daily.temperature_2m_min[i],
                 temperatureMean: data.daily.temperature_2m_mean[i],
+                precipitation: data.daily.precipitation_sum?.[i] ?? null,
               });
             }
             console.log(`[Weather] Archive API: ${results.length} registros`);

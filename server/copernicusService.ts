@@ -764,12 +764,19 @@ export async function getParcelVigor(
   // Resolución baja a propósito: alcanza para ver zonas y pesa poquísimo
   const size = 96;
 
+  // Recortado AL POLÍGONO: fuera de él Copernicus devuelve sin dato (máscara 0)
+  // y el lector de abajo lo salta. Antes se pedía solo el recuadro y el
+  // promedio mezclaba caminos, suelo o techos vecinos de las esquinas; ese
+  // promedio es el NDVI con que se calcula la demanda de agua (el Kc).
+  const bounds = (conPoligono: boolean) => ({
+    bbox: [minLng, minLat, maxLng, maxLat],
+    ...(conPoligono ? { geometry: { type: "Polygon", coordinates: polygon.coordinates } } : {}),
+    properties: { crs: "http://www.opengis.net/def/crs/EPSG/0/4326" },
+  });
+
   const requestBody = {
     input: {
-      bounds: {
-        bbox: [minLng, minLat, maxLng, maxLat],
-        properties: { crs: "http://www.opengis.net/def/crs/EPSG/0/4326" },
-      },
+      bounds: bounds(true),
       data: [{
         dataFilter: {
           timeRange: { from: `${date}T00:00:00Z`, to: `${date}T23:59:59Z` },
@@ -785,11 +792,19 @@ export async function getParcelVigor(
     evalscript: NDVI_RAW_EVALSCRIPT,
   };
 
-  const res = await fetch(PROCESS_URL, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "image/png" },
-    body: JSON.stringify(requestBody),
-  });
+  const pedirRaster = (cuerpo: unknown) =>
+    fetch(PROCESS_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "image/png" },
+      body: JSON.stringify(cuerpo),
+    });
+  let res = await pedirRaster(requestBody);
+  if (res.status === 400) {
+    // Un polígono que Copernicus no acepta (por ejemplo, que se cruza consigo
+    // mismo): antes de quedarse sin vigor, el recuadro como se hacía siempre
+    console.warn("[Copernicus] El polígono no se aceptó para el vigor; se usa su recuadro");
+    res = await pedirRaster({ ...requestBody, input: { ...requestBody.input, bounds: bounds(false) } });
+  }
   if (!res.ok) {
     console.error("[Copernicus] Error obteniendo el raster de vigor:", res.status);
     return null;

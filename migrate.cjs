@@ -90,6 +90,85 @@ async function migrate() {
       console.error('[Migration] 0033 (nombres de cortadoras por ciclo) fallo:', err.message);
     }
 
+    // ── Agua y evapotranspiracion con Landsat (0034) ─────────────
+    // Cuatro tablas nuevas y nada mas, en su propio try por la misma razon
+    // que la 0031: si algo de mas abajo falla, esto ya quedo aplicado.
+    // No tocan ninguna tabla existente. Sin filas aqui, el tablero dice
+    // "todavia no se ha medido" y todo lo demas funciona como siempre.
+    //   climaDiario     el clima de cada dia con la ET0 llevada a referencia
+    //   landsatZonas    cuando se reviso el catalogo de Landsat de cada zona
+    //   landsatEscenas  las anclas fria y caliente de cada pasada (por zona)
+    //   landsatPasadas  la fraccion de ET de cada parcela en cada pasada
+    // Ninguna columna de las claves unicas admite NULL (MySQL deja pasar
+    // duplicados cuando hay un NULL en la clave).
+    try {
+      await conn.query(`CREATE TABLE IF NOT EXISTS climaDiario (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        punto VARCHAR(32) NOT NULL,
+        fecha VARCHAR(10) NOT NULL,
+        tempMax DECIMAL(5,2) NULL,
+        tempMin DECIMAL(5,2) NULL,
+        precip DECIMAL(6,2) NULL,
+        et0 DECIMAL(5,2) NULL,
+        et0Om DECIMAL(5,2) NULL,
+        et0Factor DECIMAL(4,3) NULL,
+        humedad DECIMAL(5,2) NULL,
+        rocio DECIMAL(5,2) NULL,
+        vientoMedio DECIMAL(5,2) NULL,
+        vientoMax DECIMAL(5,2) NULL,
+        radiacion DECIMAL(5,2) NULL,
+        fuente VARCHAR(16) NOT NULL DEFAULT 'archivo',
+        celdaLat DECIMAL(8,4) NULL,
+        elevacion DECIMAL(7,1) NULL,
+        updatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY climaDiario_punto_fecha (punto, fecha)
+      )`);
+      await conn.query(`CREATE TABLE IF NOT EXISTS landsatZonas (
+        zona VARCHAR(24) NOT NULL PRIMARY KEY,
+        lat DECIMAL(7,2) NOT NULL,
+        lng DECIMAL(7,2) NOT NULL,
+        revisadoMs BIGINT NOT NULL DEFAULT 0,
+        reintentarMs BIGINT NOT NULL DEFAULT 0,
+        sinServicio TINYINT(1) NOT NULL DEFAULT 0,
+        ultimoError VARCHAR(255) NULL,
+        updatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      )`);
+      await conn.query(`CREATE TABLE IF NOT EXISTS landsatEscenas (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        zona VARCHAR(24) NOT NULL,
+        fecha VARCHAR(10) NOT NULL,
+        nubes INT NULL,
+        medida TINYINT(1) NOT NULL DEFAULT 0,
+        ok TINYINT(1) NOT NULL DEFAULT 0,
+        tc DECIMAL(6,2) NULL,
+        th DECIMAL(6,2) NULL,
+        despejado DECIMAL(4,2) NULL,
+        motivo VARCHAR(32) NULL,
+        createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY landsatEscenas_zona_fecha (zona, fecha)
+      )`);
+      await conn.query(`CREATE TABLE IF NOT EXISTS landsatPasadas (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        parcelId INT NOT NULL,
+        poligono CHAR(16) NOT NULL,
+        fecha VARCHAR(10) NOT NULL,
+        ok TINYINT(1) NOT NULL DEFAULT 0,
+        etf DECIMAL(5,3) NULL,
+        tsK DECIMAL(6,2) NULL,
+        tcK DECIMAL(6,2) NULL,
+        thK DECIMAL(6,2) NULL,
+        pixeles INT NULL,
+        margenM INT NULL,
+        motivo VARCHAR(32) NULL,
+        createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY landsatPasadas_parcela_fecha (parcelId, poligono, fecha),
+        INDEX landsatPasadas_parcela (parcelId)
+      )`);
+      console.log('[Migration] 0034 (agua y evapotranspiracion con Landsat) OK');
+    } catch (err) {
+      console.error('[Migration] 0034 (agua y evapotranspiracion con Landsat) fallo:', err.message);
+    }
+
     // Obtener columnas actuales de la tabla users con info de DEFAULT
     const [cols] = await conn.query(
       "SELECT COLUMN_NAME, COLUMN_DEFAULT, IS_NULLABLE, DATA_TYPE, COLUMN_TYPE, EXTRA FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' ORDER BY ORDINAL_POSITION"
@@ -846,6 +925,27 @@ async function migrate() {
     console.log('[Migration] 0030 (reporte semanal por Telegram) OK');
   } catch (err) {
     console.error('[Migration] Error:', err.message);
+  }
+
+  // ── De donde salio la nubosidad de cada captura de Sentinel-2 (0035) ──
+  // Una columna NUEVA y NULL en parcelSatelliteHistory, al final y en su propio
+  // try: la tabla se crea arriba, y si algo de arriba fallo esto no estorba.
+  // 'parcela' = medida sobre el poligono; 'escena' = la del catalogo (110 km),
+  // que el calculo del agua no debe tomar como la de la parcela. Las filas
+  // viejas quedan en NULL y se leen como siempre.
+  try {
+    if (conn) {
+      const [cols] = await conn.query(
+        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'parcelSatelliteHistory' AND COLUMN_NAME = 'clearSource'"
+      );
+      if (cols.length === 0) {
+        await conn.query("ALTER TABLE parcelSatelliteHistory ADD COLUMN clearSource VARCHAR(8) NULL");
+        console.log('[Migration] + ADDED parcelSatelliteHistory.clearSource');
+      }
+      console.log('[Migration] 0035 (origen de la nubosidad de Sentinel-2) OK');
+    }
+  } catch (err) {
+    console.error('[Migration] 0035 (origen de la nubosidad de Sentinel-2) fallo:', err.message);
   } finally {
     if (conn) await conn.end();
   }

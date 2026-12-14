@@ -2,6 +2,7 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { GlassCard } from "@/components/GlassCard";
 import { VigorHistoryCard } from "@/components/VigorHistoryCard";
 import { CycleTelemetryCard } from "@/components/CycleTelemetryCard";
+import { AguaParcelaCard } from "@/components/AguaParcelaCard";
 import { TelemetryFreshness } from "@/components/TelemetryFreshness";
 import { ProtectedPage } from "@/components/ProtectedPage";
 import { APP_LOGO } from "@/const";
@@ -2651,9 +2652,15 @@ function SatelliteTab({ parcel, mapping }: { parcel: any; mapping?: any }) {
 
   // Botón "buscar ahora": es la ÚNICA forma de que la pantalla pida datos al
   // satélite, y es a petición explícita del usuario
+  const utilsSat = trpc.useUtils();
   const refreshMut = trpc.copernicus.refreshParcel.useMutation({
     onSuccess: (r: any) => {
       refetchTelemetry();
+      // La captura nueva cambia el NDVI de hoy, el Kc y el veredicto del agua
+      if (r?.status === "actualizada") {
+        utilsSat.agua.parcela.invalidate({ parcelId: parcel.id });
+        utilsSat.agua.tablero.invalidate();
+      }
       if (r?.status === "sin-cambios") toast.info(`Sin pasada nueva: la última sigue siendo la del ${r.captureDate}`);
       else if (r?.status === "actualizada") toast.success(`Captura actualizada${r.captureDate ? ` al ${r.captureDate}` : ""}`);
       else toast.error(r?.detail || "No se pudo actualizar");
@@ -2875,6 +2882,9 @@ function SatelliteTab({ parcel, mapping }: { parcel: any; mapping?: any }) {
       {/* COMPARATIVO POR CICLOS — este ciclo contra los anteriores */}
       <CycleTelemetryCard parcelId={parcel.id} />
 
+      {/* AGUA — lo que la parcela usó de verdad (térmico de Landsat); solo campo abierto */}
+      <AguaParcelaCard parcelId={parcel.id} />
+
       {/* ANALISIS IA — IA Tecti */}
       <AIAnalysisCard parcelId={parcel.id} parcelName={parcel.name || parcel.code} ndviStats={ndviStats} ndreStats={ndreStats} ndmiStats={ndmiStats} />
 
@@ -3016,6 +3026,7 @@ function SatelliteTab({ parcel, mapping }: { parcel: any; mapping?: any }) {
         <div className="text-[11px] text-indigo-700 space-y-0.5">
           <p><strong>Fuente:</strong> Sentinel-2 L2A via Copernicus CDSE + Ortofoto de Drone (WebODM)</p>
           <p><strong>Indices:</strong> NDVI (Vigor, 10m) · NDRE (Nitrogeno/Red Edge, 20m) · NDMI (Humedad/SWIR, 20m)</p>
+          <p><strong>Térmico:</strong> Landsat 8 y 9 (USGS/NASA), vía Copernicus · agua que usó de verdad la parcela (ET real, pixel de 100 m)</p>
           <p><strong>Ortofoto:</strong> Imagen RGB del drone para visualizacion de referencia · Datos desde primera cosecha</p>
         </div>
       </div>

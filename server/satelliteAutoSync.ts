@@ -295,6 +295,19 @@ export async function syncOneParcel(
           sql`INSERT INTO parcelSatelliteHistory (parcelId, captureDate, cycleId, clearPct, ndviMean, ndviMin, ndviMax, distributionJson, zonesJson) VALUES (${parcelId}, ${clearPass.date}, ${cycle?.id ?? null}, ${clearPass.clearPct}, ${vigor.meanNdvi}, ${vigor.minNdvi}, ${vigor.maxNdvi}, ${JSON.stringify(vigor.distribution)}, ${JSON.stringify(vigor.zones)}) ON DUPLICATE KEY UPDATE cycleId = VALUES(cycleId), clearPct = VALUES(clearPct), ndviMean = VALUES(ndviMean), ndviMin = VALUES(ndviMin), ndviMax = VALUES(ndviMax), distributionJson = VALUES(distributionJson), zonesJson = VALUES(zonesJson)`
         );
 
+        // De dónde salió la nubosidad. Aparte y a prueba de fallas: si la columna
+        // todavía no existe (la migración 0035 no corrió), el historial de arriba
+        // ya quedó guardado igual que siempre.
+        if (clearPass.source) {
+          try {
+            await drizzle.execute(
+              sql`UPDATE parcelSatelliteHistory SET clearSource = ${clearPass.source} WHERE parcelId = ${parcelId} AND captureDate = ${clearPass.date}`
+            );
+          } catch (e: any) {
+            console.warn(`${TAG} ${label}: no se guardó el origen de la nubosidad:`, e?.message);
+          }
+        }
+
         console.log(
           `${TAG} ${label}: NDVI ${vigor.meanNdvi} · seco ${vigor.distribution.suelo}% · ` +
           `zona más débil: ${vigor.driest?.name ?? "n/d"} (${vigor.driest?.meanNdvi ?? "n/d"})`

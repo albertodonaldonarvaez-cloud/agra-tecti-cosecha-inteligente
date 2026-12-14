@@ -65,11 +65,19 @@ function ParcelsContent() {
     enabled: !!user && user.role === "admin",
   });
   const utils = trpc.useUtils();
+  // A quién se le mide el agua depende del tipo, del polígono y de si la parcela
+  // existe: tras cualquiera de estos cambios el tablero y la tarjeta de agua se
+  // vuelven a pedir (un invernadero recién marcado no debe seguir con su ET real)
+  const refrescarAgua = () => {
+    utils.agua.invalidate();
+    utils.parcels.listActive.invalidate();
+  };
 
   const createParcel = trpc.parcels.create.useMutation({
     onSuccess: (_data, vars) => {
       toast.success(vars.esInvernadero ? "Invernadero creado. Ahora marca su polígono." : "Parcela creada correctamente");
       refetch();
+      refrescarAgua();
       closeDialog();
       // Sin polígono la zona no cuenta como zona: se pasa directo a marcarlo
       abrirDibujo({ code: vars.code, name: vars.name, polygon: null, esInvernadero: !!vars.esInvernadero });
@@ -85,6 +93,7 @@ function ParcelsContent() {
       refetch();
       // El tipo cambia qué ciclos le tocan: la pantalla de ciclos debe enterarse
       utils.invernaderos.resumen.invalidate();
+      refrescarAgua();
       closeDialog();
     },
     onError: (error) => {
@@ -100,7 +109,7 @@ function ParcelsContent() {
           : "Polígono quitado"
       );
       refetch();
-      utils.parcels.listActive.invalidate();
+      refrescarAgua();
       setZonaEnDibujo(null);
     },
     onError: (error) => toast.error(error.message),
@@ -127,6 +136,7 @@ function ParcelsContent() {
     onSuccess: () => {
       toast.success("Parcela eliminada correctamente");
       refetch();
+      refrescarAgua();
     },
     onError: (error) => {
       toast.error(error.message);
@@ -137,6 +147,7 @@ function ParcelsContent() {
     onSuccess: (data) => {
       toast.success(`${data.parcelsProcessed} parcelas cargadas desde KML/KMZ`);
       refetch();
+      refrescarAgua();
       setKmlFile(null);
     },
     onError: (error) => {

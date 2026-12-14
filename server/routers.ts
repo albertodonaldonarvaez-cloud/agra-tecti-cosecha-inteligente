@@ -661,6 +661,41 @@ export const appRouter = router({
     }),
   }),
 
+  // Agua y evapotranspiración: lo que pide el clima (ET0), la demanda de la
+  // higuera (ETc) y lo que la parcela usó de verdad (ET real, con el térmico
+  // de Landsat). SOLO campo abierto: los invernaderos se quitan en el servidor,
+  // no en la pantalla. Todo se lee de la base; aquí nadie llama al satélite
+  // salvo `sincronizar`.
+  agua: router({
+    /** Todas las parcelas a campo abierto, para el tablero */
+    tablero: protectedProcedure.query(async () => {
+      const { aguaDelTablero } = await import("./aguaParcela");
+      return aguaDelTablero();
+    }),
+
+    /** Una parcela con su serie de pasadas. Un invernadero contesta que no aplica. */
+    parcela: protectedProcedure
+      .input(z.object({ parcelId: z.number() }))
+      .query(async ({ input }) => {
+        const { aguaDeUnaParcela } = await import("./aguaParcela");
+        return aguaDeUnaParcela(input.parcelId);
+      }),
+
+    /** Cuándo se revisó el clima y Landsat por última vez. Solo admin: lleva los mensajes de error tal cual. */
+    estado: adminProcedure.query(async () => {
+      const { estadoDeAguaSync } = await import("./landsatSync");
+      return estadoDeAguaSync();
+    }),
+
+    /** Buscar AHORA clima y pasadas nuevas de Landsat, sin esperar a la revisión automática */
+    sincronizar: adminProcedure.mutation(async () => {
+      const { correrAguaSync } = await import("./landsatSync");
+      const r = await correrAguaSync({ force: true });
+      if (!r) throw new TRPCError({ code: "CONFLICT", message: "Ya hay una sincronización de agua en curso" });
+      return r;
+    }),
+  }),
+
   // Sincronización automática
   autoSync: router({
     status: adminProcedure.query(async () => {
@@ -5943,13 +5978,18 @@ export const appRouter = router({
         // 7. Análisis IA del cache
         let aiAnalysis: string | null = null;
         try {
-          const [cached] = await drizzle.select()
-            .from(parcelAiAnalysis)
-            .where(eq(parcelAiAnalysis.parcelId, input.parcelId))
-            .orderBy(desc(parcelAiAnalysis.createdAt))
-            .limit(1);
-          if (cached) {
-            aiAnalysis = cached.analysis;
+          // De un invernadero no se enseña: el análisis guardado es satelital y, si la
+          // parcela se marcó después, trae ET0/ETc/ET real de cuando era campo abierto
+          const { idsDeInvernaderos } = await import("./invernaderos");
+          if (!(await idsDeInvernaderos()).has(input.parcelId)) {
+            const [cached] = await drizzle.select()
+              .from(parcelAiAnalysis)
+              .where(eq(parcelAiAnalysis.parcelId, input.parcelId))
+              .orderBy(desc(parcelAiAnalysis.createdAt))
+              .limit(1);
+            if (cached) {
+              aiAnalysis = cached.analysis;
+            }
           }
         } catch (e) { console.error("[Reports] Error loading AI analysis:", e); }
 

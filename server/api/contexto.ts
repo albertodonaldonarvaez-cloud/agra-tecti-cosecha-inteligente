@@ -14,6 +14,7 @@
 import type { DefinicionRuta } from "./index";
 import { hoyMx, sumarDias } from "./util";
 import { cosechaPorParcela, rendimientoCortadoras } from "./consultas";
+import { COMO_USAR_EL_AGUA, aguaParaAgente } from "./agua";
 
 /** Envuelve una promesa para que un fallo se vuelva dato, no excepción */
 async function intentar<T>(etiqueta: string, promesa: Promise<T>): Promise<T | { noDisponible: string }> {
@@ -53,6 +54,7 @@ export const rutasContexto: DefinicionRuta[] = [
         notas,
         almacen,
         sinc,
+        agua,
       ] = await Promise.all([
         intentar("cosecha_hoy", caller.boxes.dashboardStats({ startDate: hoy, endDate: hoy })),
         intentar("cosecha_semana", caller.boxes.dashboardStats({ startDate: hace7, endDate: hoy })),
@@ -66,6 +68,7 @@ export const rutasContexto: DefinicionRuta[] = [
         intentar("notas", caller.fieldNotes.summary()),
         intentar("almacen", caller.warehouse.summary()),
         intentar("sincronizacion", estadoSincronizacion(caller)),
+        intentar("agua", aguaDelContexto(caller)),
       ]);
 
       const parcelas = Array.isArray(porParcela) ? porParcela : [];
@@ -100,6 +103,8 @@ export const rutasContexto: DefinicionRuta[] = [
         labores,
         notas,
         almacen,
+        // Evapotranspiración de las parcelas a campo abierto (los invernaderos no entran)
+        agua,
         sincronizacion: sinc,
       };
     },
@@ -117,6 +122,38 @@ export const rutasContexto: DefinicionRuta[] = [
     },
   },
 ];
+
+/**
+ * El agua en corto: por parcela a campo abierto, el veredicto y las cifras que
+ * lo sostienen. El detalle y la serie están en /agua y /parcelas/:id/agua.
+ */
+async function aguaDelContexto(caller: any) {
+  const t = await caller.agua.tablero();
+  if (!t.disponible) return { hayDatos: false, noDisponible: "No se pudo determinar qué parcelas son a campo abierto" };
+  const parcelas = t.parcelas.map((p: any) => {
+    const a = aguaParaAgente(p.parcelId, p.nombre, p.agua, p.textos);
+    return {
+      parcelId: a.parcelId,
+      nombre: a.nombre,
+      etRealMmDia: a.etRealMmDia,
+      demandaEtcMmDia: a.demandaEtcMmDia,
+      porcentajeDeLaDemanda: a.porcentajeDeLaDemanda,
+      veredicto: a.veredicto,
+      veredictoTexto: a.veredictoTexto,
+      noSeComparaPorque: a.noSeComparaPorque,
+      sinMedicionPorque: a.sinMedicionPorque,
+      ultimaPasadaFecha: a.ultimaPasadaFecha,
+      ultimaPasadaDias: a.ultimaPasadaDias,
+    };
+  });
+  return {
+    hayDatos: parcelas.some((p: any) => p.etRealMmDia !== null),
+    comoUsarlo: COMO_USAR_EL_AGUA,
+    et0MmDia: t.clima?.et0 ?? null,
+    semanaDeClima: t.clima ? { desde: t.clima.desde, hasta: t.clima.hasta } : null,
+    parcelas,
+  };
+}
 
 async function estadoSincronizacion(caller: any) {
   const [kobo, fotos, satelite, odm] = await Promise.all([

@@ -1,4 +1,4 @@
-import { int, mysqlEnum, mysqlTable, text, timestamp, varchar, boolean, decimal, date } from "drizzle-orm/mysql-core";
+import { bigint, int, mysqlEnum, mysqlTable, text, timestamp, varchar, boolean, decimal, date } from "drizzle-orm/mysql-core";
 
 /**
  * Core user table backing auth flow.
@@ -453,6 +453,9 @@ export const parcelSatelliteHistory = mysqlTable("parcelSatelliteHistory", {
   cycleId: int("cycleId"),
   // Qué tan despejada se veía la parcela ese día
   clearPct: int("clearPct"),
+  // De dónde salió clearPct: parcela (medido sobre el polígono) o escena
+  // (el catálogo, la escena completa de ~110 km). NULL en las filas viejas.
+  clearSource: varchar("clearSource", { length: 8 }),
   ndviMean: decimal("ndviMean", { precision: 5, scale: 3 }),
   ndviMin: decimal("ndviMin", { precision: 5, scale: 3 }),
   ndviMax: decimal("ndviMax", { precision: 5, scale: 3 }),
@@ -1175,3 +1178,90 @@ export const labels = mysqlTable("labels", {
 
 export type Label = typeof labels.$inferSelect;
 export type InsertLabel = typeof labels.$inferInsert;
+
+// ══════════════════════════════════════
+// AGUA Y EVAPOTRANSPIRACIÓN (solo parcelas a campo abierto)
+// ══════════════════════════════════════
+// Las crea migrate.cjs (bloque 0034). Se escriben y se leen con SQL directo
+// desde server/climaEt0.ts, server/landsatSync.ts y server/aguaParcela.ts.
+// Ninguna columna de las claves únicas admite NULL.
+
+// El clima de cada día en el punto de la huerta, con la ET0 de Open-Meteo
+// (et0Om) y la llevada a condiciones de referencia (et0), que es la que se usa.
+export const climaDiario = mysqlTable("climaDiario", {
+  id: int("id").autoincrement().primaryKey(),
+  // 'lat,lng' a dos decimales del punto que se consultó
+  punto: varchar("punto", { length: 32 }).notNull(),
+  fecha: varchar("fecha", { length: 10 }).notNull(),
+  tempMax: decimal("tempMax", { precision: 5, scale: 2 }),
+  tempMin: decimal("tempMin", { precision: 5, scale: 2 }),
+  precip: decimal("precip", { precision: 6, scale: 2 }),
+  et0: decimal("et0", { precision: 5, scale: 2 }),
+  et0Om: decimal("et0Om", { precision: 5, scale: 2 }),
+  et0Factor: decimal("et0Factor", { precision: 4, scale: 3 }),
+  humedad: decimal("humedad", { precision: 5, scale: 2 }),
+  rocio: decimal("rocio", { precision: 5, scale: 2 }),
+  vientoMedio: decimal("vientoMedio", { precision: 5, scale: 2 }),
+  vientoMax: decimal("vientoMax", { precision: 5, scale: 2 }),
+  radiacion: decimal("radiacion", { precision: 5, scale: 2 }),
+  // 'archivo' (medido, ERA5) o 'pronostico' (respaldo cuando el archivo no contesta)
+  fuente: varchar("fuente", { length: 16 }).default("archivo").notNull(),
+  celdaLat: decimal("celdaLat", { precision: 8, scale: 4 }),
+  elevacion: decimal("elevacion", { precision: 7, scale: 1 }),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+// Una zona es una celda de ~5 km: sus parcelas comparten las anclas de Landsat.
+// Aquí solo se lleva cuándo se revisó su catálogo (en milisegundos, para no
+// depender de la zona horaria de la base).
+export const landsatZonas = mysqlTable("landsatZonas", {
+  zona: varchar("zona", { length: 24 }).primaryKey(),
+  lat: decimal("lat", { precision: 7, scale: 2 }).notNull(),
+  lng: decimal("lng", { precision: 7, scale: 2 }).notNull(),
+  revisadoMs: bigint("revisadoMs", { mode: "number" }).default(0).notNull(),
+  reintentarMs: bigint("reintentarMs", { mode: "number" }).default(0).notNull(),
+  sinServicio: boolean("sinServicio").default(false).notNull(),
+  ultimoError: varchar("ultimoError", { length: 255 }),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+// Una fila por pasada de Landsat sobre una zona: sus anclas fría (tc) y
+// caliente (th) en kelvin, o el motivo por el que la escena no sirvió.
+export const landsatEscenas = mysqlTable("landsatEscenas", {
+  id: int("id").autoincrement().primaryKey(),
+  zona: varchar("zona", { length: 24 }).notNull(),
+  fecha: varchar("fecha", { length: 10 }).notNull(),
+  // Nubosidad de la escena completa según el catálogo (%)
+  nubes: int("nubes"),
+  // Ya se pidió la ventana de anclas de esta pasada
+  medida: boolean("medida").default(false).notNull(),
+  ok: boolean("ok").default(false).notNull(),
+  tc: decimal("tc", { precision: 6, scale: 2 }),
+  th: decimal("th", { precision: 6, scale: 2 }),
+  despejado: decimal("despejado", { precision: 4, scale: 2 }),
+  motivo: varchar("motivo", { length: 32 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+// Una fila por parcela y pasada: la fracción de la ET0 que usó (etf), o por
+// qué no se pudo medir. `poligono` es la clave del contorno con que se midió:
+// si la parcela se redibuja, lo viejo deja de contar.
+export const landsatPasadas = mysqlTable("landsatPasadas", {
+  id: int("id").autoincrement().primaryKey(),
+  parcelId: int("parcelId").notNull(),
+  poligono: varchar("poligono", { length: 16 }).notNull(),
+  fecha: varchar("fecha", { length: 10 }).notNull(),
+  ok: boolean("ok").default(false).notNull(),
+  etf: decimal("etf", { precision: 5, scale: 3 }),
+  tsK: decimal("tsK", { precision: 6, scale: 2 }),
+  tcK: decimal("tcK", { precision: 6, scale: 2 }),
+  thK: decimal("thK", { precision: 6, scale: 2 }),
+  pixeles: int("pixeles"),
+  // La orilla que se pudo quitar (60, 45, 30 o 0 m): de aquí sale la confianza
+  margenM: int("margenM"),
+  motivo: varchar("motivo", { length: 32 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type ClimaDiario = typeof climaDiario.$inferSelect;
+export type LandsatPasada = typeof landsatPasadas.$inferSelect;

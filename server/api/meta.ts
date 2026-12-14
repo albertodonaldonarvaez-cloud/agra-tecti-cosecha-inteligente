@@ -34,6 +34,11 @@ const DICCIONARIO = {
       hectareasTotales: "hectáreas",
       hectareasProductivas: "hectáreas en producción (menos que las totales)",
       horas: "horas de trabajo",
+      etRealMmDia: "milímetros por día que la parcela evapotranspiró (térmico de Landsat; mediana de pasadas despejadas, no un dato diario)",
+      et0MmDia: "milímetros por día que pidió el clima (ET0 de referencia, media de 7 días)",
+      demandaEtcMmDia: "milímetros por día que pediría la higuera bien regada (ET0 × Kc)",
+      lluviaMm: "milímetros de lluvia en los 7 días de la semana de clima",
+      balanceMm: "lluvia efectiva menos demanda, en milímetros de 7 días (no incluye el riego aplicado)",
       porcentaje: "de 0 a 100, no de 0 a 1",
     },
     advertencia:

@@ -9,6 +9,7 @@
  */
 import type { DefinicionRuta } from "./index";
 import { ApiError, entero, hoyMx, rango, sumarDias, texto } from "./util";
+import { COMO_USAR_EL_AGUA, aguaParaAgente, serieParaAgente } from "./agua";
 
 /** Ventana por omisión cuando no se pide rango: 90 días hacia atrás */
 function rangoDeLabores(req: Parameters<typeof rango>[0]) {
@@ -121,6 +122,63 @@ export const rutasCampo: DefinicionRuta[] = [
         return caller.copernicus.getCycleTelemetry({ parcelId: id });
       }
       return caller.copernicus.getTelemetry({ parcelId: id });
+    },
+  },
+
+  // ───────────────────────── agua ─────────────────────────
+  {
+    ruta: "/agua",
+    resumen: "Evapotranspiración de las parcelas a campo abierto: lo que pidió el clima, la demanda y lo que usaron de verdad",
+    descripcion:
+      "ET real medida con el térmico de Landsat 8/9, ET0 de referencia y demanda de la higuera, con el veredicto ya hecho. " +
+      "Lee lo guardado; no consulta al satélite. Los invernaderos no aparecen: ahí no aplica. " +
+      "Vienen primero las parcelas que gastan menos de lo que pedirían.",
+    ejemplo: "/api/v1/agua",
+    async manejador({ caller }) {
+      const t = await caller.agua.tablero();
+      if (!t.disponible) {
+        return { fecha: t.hoy, hayDatos: false, noDisponible: "No se pudo determinar qué parcelas son a campo abierto", parcelas: [] };
+      }
+      const parcelas = t.parcelas.map((p) => aguaParaAgente(p.parcelId, p.nombre, p.agua, p.textos));
+      return {
+        fecha: t.hoy,
+        hayDatos: parcelas.some((p) => p.hayMedicion),
+        comoUsarlo: COMO_USAR_EL_AGUA,
+        et0MmDia: t.clima?.et0 ?? null,
+        semanaDeClima: t.clima ? { desde: t.clima.desde, hasta: t.clima.hasta } : null,
+        parcelas,
+      };
+    },
+  },
+
+  {
+    ruta: "/parcelas/:id/agua",
+    resumen: "Evapotranspiración de una parcela, con la serie de pasadas de Landsat de los últimos 60 días",
+    descripcion:
+      "Lo mismo que /agua para una sola parcela, más cada pasada despejada. Un invernadero o una parcela sin polígono " +
+      "contestan aplica: false con su motivo.",
+    ejemplo: "/api/v1/parcelas/12/agua",
+    async manejador({ req, caller }) {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new ApiError(400, "id_invalido", `"${req.params.id}" no es un id de parcela válido`);
+      }
+      const r = await caller.agua.parcela({ parcelId: id });
+      if (!r.aplica) {
+        const porque = {
+          invernadero: "Es un invernadero: la evapotranspiración por satélite no aplica bajo techo",
+          sin_poligono: "La parcela no está activa o no tiene polígono dibujado",
+          no_disponible: "No se pudo consultar",
+        }[r.motivo];
+        return { parcelId: id, aplica: false, hayDatos: false, noAplicaPorque: porque };
+      }
+      return {
+        aplica: true,
+        hayDatos: r.agua.real.ok,
+        comoUsarlo: COMO_USAR_EL_AGUA,
+        ...aguaParaAgente(r.parcelId, r.nombre, r.agua, r.textos),
+        pasadas: serieParaAgente(r.agua),
+      };
     },
   },
 

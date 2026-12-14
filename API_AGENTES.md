@@ -156,6 +156,7 @@ semana.
 | `/parcelas` | `activas` |
 | `/parcelas/:id` | `poligono` |
 | `/parcelas/:id/telemetria` | `porCiclo` |
+| `/agua` · `/parcelas/:id/agua` | — |
 | `/ciclos` · `/ciclos/comparacion` | `limite` |
 | `/labores` | `desde`, `hasta`, `tipo`, `estado`, `parcela` |
 | `/labores/resumen` | — |

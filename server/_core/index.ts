@@ -832,6 +832,15 @@ async function startServer() {
       console.error("Error al iniciar SatelliteAutoSync:", err);
     });
 
+    // Agua y evapotranspiración (solo campo abierto): el clima con su ET0 y las
+    // pasadas térmicas de Landsat. Va aparte del satélite de vigor: cada parte
+    // tiene su propia compuerta y un tropiezo de una no toca a la otra
+    import("../landsatSync").then(({ startAguaAutoSync }) => {
+      startAguaAutoSync();
+    }).catch((err) => {
+      console.error("Error al iniciar AguaAutoSync:", err);
+    });
+
     // Análisis con IA de cada parcela: revisión diaria de madrugada, que solo
     // regenera las parcelas con información nueva (satélite o libreta de campo)
     import("../parcelAnalysisService").then(({ startParcelAnalysisScheduler }) => {

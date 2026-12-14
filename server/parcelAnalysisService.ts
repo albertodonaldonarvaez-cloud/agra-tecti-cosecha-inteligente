@@ -19,8 +19,17 @@ import {
 } from "../drizzle/schema";
 import { eq, and, desc, asc, gte, lte, inArray, sql } from "drizzle-orm";
 import { FORMATO_TEXTO, MODELO_IA, claveDeDeepSeek, pedirADeepSeek } from "./deepseek";
+import type { AguaDeParcela } from "./aguaCalculo";
+import { REGLA_DE_AGUA_PARA_IA, notaDeRevisionDeAgua, revisarCifrasDeAgua } from "./aguaTexto";
 
 const TAG = "[IA Parcela]";
+
+/**
+ * Solo se pide corregir si la primera respuesta llegó en menos de esto. El proxy
+ * corta a los 300 s y una petición puede tardar hasta 240 (Pro más el respaldo):
+ * con más, quien abrió la pantalla vería un error aunque el análisis se guarde.
+ */
+const TIEMPO_PARA_CORREGIR_MS = 45_000;
 
 const ACTIVITY_LABELS: Record<string, string> = {
   riego: "Riego", fertilizacion: "Fertilización", nutricion: "Nutrición", poda: "Poda",
@@ -72,26 +81,69 @@ async function notebookStamp(parcelId: number): Promise<string> {
   }
 }
 
-/** Última captura satelital registrada para la parcela */
+/**
+ * "Huella" satelital de la parcela: la última captura de Sentinel-2 y, si la
+ * hay, la última pasada térmica de Landsat. Si no cambia, no hay nada nuevo
+ * que analizar.
+ *
+ * Sin pasadas de Landsat devuelve la fecha de Sentinel-2 sola, igual que
+ * antes: los análisis ya guardados siguen valiendo y no se regeneran por nada.
+ */
 async function lastCapture(parcelId: number): Promise<string | null> {
   const drizzle = await getDb();
   if (!drizzle) return null;
+  let sentinel: string | null = null;
   try {
     const rows: any = await drizzle.execute(
       sql`SELECT MAX(captureDate) AS last FROM parcelSatelliteHistory WHERE parcelId = ${parcelId}`
     );
     const row = (rows as any)?.[0]?.[0] ?? (rows as any)?.rows?.[0];
-    return row?.last ?? null;
+    sentinel = row?.last ?? null;
   } catch {
-    return null;
+    sentinel = null;
   }
+  let landsat: string | null = null;
+  try {
+    const { ultimaPasadaDeLandsat } = await import("./aguaParcela");
+    landsat = await ultimaPasadaDeLandsat(parcelId);
+  } catch { /* sin térmico */ }
+  if (!landsat) return sentinel;
+  // Y en qué quedó el veredicto del agua: cambia solo con el paso de los días (la
+  // pasada se hace vieja, sale de la ventana), sin que llegue ninguna imagen nueva.
+  // Sin esto el análisis guardado contradice a la tarjeta que tiene al lado.
+  // "?" = no se pudo saber ahora; mismaHuella lo toma como "sin cambio".
+  let clase = "?";
+  try {
+    const { aguaDeUnaParcela } = await import("./aguaParcela");
+    const r = await aguaDeUnaParcela(parcelId);
+    if (r.aplica) {
+      const e = r.agua.real;
+      // Dos letras: "acorde" y "alto" empiezan igual
+      clase = !e.ok ? "x" : (e.lectura ?? e.sinJuicioPor ?? "n").slice(0, 2);
+    } else if (r.motivo !== "no_disponible") clase = "x";
+  } catch { /* se queda en "?" */ }
+  // Cabe en la columna de 32 caracteres: "2026-12-01|L:2026-11-28|ac"
+  return `${sentinel ?? ""}|L:${landsat}|${clase}`;
+}
+
+/** ¿La huella guardada dice lo mismo que la de ahora? */
+function mismaHuella(previa: string | null, actual: string | null): boolean {
+  if (previa === actual) return true;
+  // No se pudo leer el veredicto del agua: basta con que las imágenes sean las mismas
+  return !!previa && !!actual && actual.endsWith("|?") && previa.startsWith(actual.slice(0, -1));
+}
+
+/** Lo que el contexto deja a la mano para revisar después la respuesta de la IA */
+export interface ExtrasDelContexto {
+  /** El agua que se le mandó; null si la parcela no lleva bloque de agua (invernadero) */
+  agua?: AguaDeParcela | null;
 }
 
 /**
  * Arma todo el contexto de la parcela para la IA.
  * Todo sale de la base local: no se consulta al satélite aquí.
  */
-export async function buildParcelContext(parcelId: number): Promise<string | null> {
+export async function buildParcelContext(parcelId: number, extras: ExtrasDelContexto = {}): Promise<string | null> {
   const drizzle = await getDb();
   if (!drizzle) return null;
 
@@ -184,6 +236,25 @@ export async function buildParcelContext(parcelId: number): Promise<string | nul
       bloques.push(`EVOLUCIÓN DEL VIGOR EN EL CICLO (de la más vieja a la más nueva):\n${linea}`);
     }
   } catch { /* sin satelital */ }
+
+  // ── Agua y evapotranspiración (solo campo abierto) ──
+  // Va después del vigor y antes de la libreta (donde están los riegos). El
+  // bloque llega ya calculado y juzgado: la IA lo cita, no saca cuentas. Para
+  // un invernadero no hay bloque: `aguaParaIA` contesta null y la regla del
+  // prompt le dice al modelo que entonces no hable de evapotranspiración.
+  extras.agua = null;
+  try {
+    const { aguaParaIA } = await import("./aguaParcela");
+    const agua = await aguaParaIA(parcelId);
+    if (agua) {
+      bloques.push(agua.texto);
+      extras.agua = agua.agua;
+    }
+  } catch (e: any) {
+    console.warn(`${TAG} Agua no disponible para la parcela ${parcelId}: ${e?.message}`);
+    // Un hueco declarado: sin esto el modelo no distingue "no aplica" de "falló"
+    bloques.push("AGUA Y EVAPOTRANSPIRACIÓN: no disponible (falló la consulta). No concluyas nada sobre consumo de agua ni estrés hídrico.");
+  }
 
   // ── Libreta de campo: qué se ha hecho EN ESTA PARCELA ──
   try {
@@ -349,12 +420,18 @@ export async function buildParcelContext(parcelId: number): Promise<string | nul
       const { getWeatherData, getExtendedForecast } = await import("./weatherService");
       const desde = new Date(Date.now() - 14 * 86400000).toISOString().split("T")[0];
       const clima = await getWeatherData(locationConfig.latitude, locationConfig.longitude, desde, today, locationConfig.timezone);
-      if (clima.length > 0) {
-        const lluvia = clima.reduce((s: number, d: any) => s + (d.precipitation || 0), 0);
-        const maxProm = clima.reduce((s: number, d: any) => s + (d.temperatureMax || 0), 0) / clima.length;
+      // Solo días cerrados: el renglón de HOY es pronóstico, y su lluvia todavía no cae
+      const pasados = clima.filter((d) => d.date < today);
+      if (pasados.length > 0) {
+        const conLluvia = pasados.filter((d) => d.precipitation != null);
+        const lluvia = conLluvia.reduce((s, d) => s + Number(d.precipitation), 0);
+        const maxProm = pasados.reduce((s, d) => s + (d.temperatureMax || 0), 0) / pasados.length;
+        const huecos = pasados.length - conLluvia.length;
         bloques.push(
-          `CLIMA DE LOS ÚLTIMOS 14 DÍAS: temperatura máxima promedio ${maxProm.toFixed(1)}°C, ` +
-          `lluvia acumulada ${lluvia.toFixed(1)} mm.`
+          `CLIMA DE LOS ÚLTIMOS 14 DÍAS (sin contar hoy): temperatura máxima promedio ${maxProm.toFixed(1)}°C, ` +
+          (conLluvia.length > 0
+            ? `lluvia acumulada ${lluvia.toFixed(1)} mm${huecos > 0 ? ` (falta el dato de lluvia de ${huecos} día(s))` : ""}.`
+            : "sin datos de lluvia (no digas que no llovió).")
         );
       }
       const pronostico = await getExtendedForecast(locationConfig.latitude, locationConfig.longitude, 5, locationConfig.timezone);
@@ -428,7 +505,7 @@ export async function generateParcelAnalysis(
     .limit(1);
 
   if (previo && !options.force) {
-    const mismoSatelite = (previo.lastCaptureDate ?? null) === (capture ?? null);
+    const mismoSatelite = mismaHuella(previo.lastCaptureDate ?? null, capture ?? null);
     const mismaLibreta = (previo.lastNotebookStamp ?? "") === stamp;
     if (mismoSatelite && mismaLibreta) {
       return { analysis: previo.analysis, model: previo.model ?? MODELO_IA, cached: true };
@@ -442,8 +519,13 @@ export async function generateParcelAnalysis(
     return null;
   }
 
-  const contexto = await buildParcelContext(parcelId);
+  const extras: ExtrasDelContexto = {};
+  const contexto = await buildParcelContext(parcelId, extras);
   if (contexto === null) return null;
+  // Con bloque de agua va su regla; sin bloque (invernadero, o falló la consulta), la orden de no hablar de eso
+  const reglaDeAgua = extras.agua
+    ? REGLA_DE_AGUA_PARA_IA
+    : "AGUA: esta parcela no trae mediciones de evapotranspiración. No hables de ET0, ETc, ET real ni de consumo de agua, y no estimes ninguna de esas cifras.";
 
   const ndvi = options.ndviData?.length ? options.ndviData : await getCachedSeries(parcelId, "NDVI");
   const ndre = options.ndreData?.length ? options.ndreData : await getCachedSeries(parcelId, "NDRE");
@@ -458,11 +540,13 @@ ${formatSeries(ndvi, "NDVI (vigor vegetativo)")}
 
 ${formatSeries(ndre, "NDRE (nitrógeno/clorofila)")}
 
-${formatSeries(ndmi, "NDMI (humedad/estrés hídrico)")}
+${formatSeries(ndmi, "NDMI (humedad del follaje; no es humedad del suelo)")}
 
 Guía de lectura del NDVI en higo: menos de 0.2 es suelo desnudo o planta seca;
 0.2-0.4 vigor bajo (estrés, poda reciente o brotación incipiente); 0.4-0.6
 desarrollo medio; más de 0.6 follaje denso y sano.
+
+${reglaDeAgua}
 
 QUÉ TIENES QUE HACER:
 1) Di cómo está la parcela HOY y, sobre todo, DÓNDE: nombra la zona débil tal como viene ("el noreste está seco, NDVI 0.18, contra 0.55 del resto"). Si el vigor es parejo, dilo en lugar de inventar problemas.
@@ -470,7 +554,8 @@ QUÉ TIENES QUE HACER:
 3) Toma en cuenta los productos aplicados y las cantidades: si se usó menos de lo planeado, puede explicar una respuesta pobre.
 4) Atiende las notas de campo sin resolver de esta parcela.
 5) Relaciona el vigor con la cosecha real de la parcela cuando haya datos.
-6) Cierra con 2 o 3 acciones concretas para los próximos días, considerando el pronóstico (no aplicar foliares ni fitosanitarios antes de lluvia o con viento, ajustar riego si viene agua).
+6) Si viene el bloque de AGUA Y EVAPOTRANSPIRACIÓN, intégralo en una o dos frases: cuánto pide el clima, cuánto usó la parcela y el veredicto tal como viene escrito. Si el consumo real va por debajo de la demanda, relaciónalo con la zona débil y con los riegos de la libreta, y pide confirmarlo en campo; si no se compara o no hay medición, dilo en una frase y sigue.
+7) Cierra con 2 o 3 acciones concretas para los próximos días, considerando el pronóstico (no aplicar foliares ni fitosanitarios antes de lluvia o con viento, ajustar riego si viene agua).
 
 ESTRUCTURA (usa exactamente estos tres títulos, en este orden):
 ### Estado actual
@@ -487,14 +572,37 @@ ${FORMATO_TEXTO}`;
   console.log(`${TAG} Analizando "${parcelName}" (captura ${capture ?? "sin datos"})`);
 
   try {
+    const inicio = Date.now();
     const respuesta = await pedirADeepSeek({ etiqueta: TAG, prompt });
     if (!respuesta.ok) {
       // El motivo llega tal cual a la pantalla: "sin saldo", "clave rechazada"…
       throw new Error(respuesta.detalle);
     }
 
-    const analysis = respuesta.texto;
-    const model = respuesta.modelo;
+    let analysis = respuesta.texto;
+    let model = respuesta.modelo;
+
+    // Lo que escribió de agua tiene que estar en lo que se le mandó. Si citó una
+    // cifra que no venía, se le pide UNA vez que lo corrija y se queda la mejor
+    // de las dos respuestas; nunca se reescribe su texto a mano.
+    const faltas = revisarCifrasDeAgua(analysis, extras.agua ? [extras.agua] : []);
+    const tardo = Date.now() - inicio;
+    if (faltas.length > 0 && tardo > TIEMPO_PARA_CORREGIR_MS) {
+      console.warn(`${TAG} "${parcelName}": la respuesta ${faltas.join("; ")}. No se reintenta: la primera tardó ${Math.round(tardo / 1000)} s.`);
+    } else if (faltas.length > 0) {
+      console.warn(`${TAG} "${parcelName}": la respuesta ${faltas.join("; ")}. Se pide corregir.`);
+      const segunda = await pedirADeepSeek({ etiqueta: TAG, prompt: prompt + notaDeRevisionDeAgua(faltas) });
+      if (segunda.ok) {
+        const faltasDespues = revisarCifrasDeAgua(segunda.texto, extras.agua ? [extras.agua] : []);
+        if (faltasDespues.length < faltas.length) {
+          analysis = segunda.texto;
+          model = segunda.modelo;
+        }
+        if (faltasDespues.length > 0) {
+          console.warn(`${TAG} "${parcelName}": tras corregir, la respuesta todavía ${faltasDespues.join("; ")}`);
+        }
+      }
+    }
     const today = todayMx();
     let cycleId: number | null = null;
     try {

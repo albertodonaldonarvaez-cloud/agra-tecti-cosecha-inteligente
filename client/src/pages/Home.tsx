@@ -12,6 +12,7 @@ import { useLocation } from "wouter";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { getActivityTypeInfo, getStatusInfo } from "@/config/fieldNotebook";
 import { TextoIA } from "@/components/TextoIA";
+import { AguaTableroSection } from "@/components/AguaTableroSection";
 
 // Fecha local de México "YYYY-MM-DD"
 function todayMx(): string {
@@ -409,6 +410,12 @@ function HomeContent() {
           generating={generateSummaryMutation.isPending}
           generateError={generateSummaryMutation.error?.message}
         />
+
+        {/* Agua de las parcelas (solo campo abierto). Hace su propia consulta y,
+            si no hay nada firme que enseñar, no dibuja nada */}
+        <div className="mb-4 md:mb-6">
+          <AguaTableroSection />
+        </div>
 
         {/* Invitación a configurar el primer ciclo (solo admin, no invasivo) */}
         {!cyclesLoading && !cyclesExist && user.role === "admin" && (

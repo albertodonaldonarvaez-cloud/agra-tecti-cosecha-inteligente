@@ -20,8 +20,13 @@ import {
 } from "../drizzle/schema";
 import { eq, desc, asc, and, gte, lte, inArray, isNull, sql } from "drizzle-orm";
 import { FORMATO_TEXTO, claveDeDeepSeek, pedirADeepSeek } from "./deepseek";
+import type { AguaDeParcela } from "./aguaCalculo";
+import { REGLA_DE_AGUA_PARA_IA, revisarCifrasDeAgua } from "./aguaTexto";
 
 const TAG = "[WeeklySummary]";
+
+/** Tope de renglones de agua en el prompt: uno por parcela, y se dice cuántas quedaron fuera */
+const MAX_PARCELAS_DE_AGUA = 20;
 
 function todayMx(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
@@ -212,11 +217,17 @@ export async function generateWeeklySummary(options?: { force?: boolean }): Prom
       if (weatherRaw.length > 0) {
         const avgMax = weatherRaw.reduce((s, d) => s + (d.temperatureMax || 0), 0) / weatherRaw.length;
         const avgMin = weatherRaw.reduce((s, d) => s + (d.temperatureMin || 0), 0) / weatherRaw.length;
-        const rain = weatherRaw.reduce((s, d) => s + (d.precipitation || 0), 0);
-        weatherLine = `Temp máx prom ${avgMax.toFixed(1)}°C, mín prom ${avgMin.toFixed(1)}°C, lluvia acumulada ${rain.toFixed(1)}mm en la semana.`;
+        // Un día sin dato de lluvia no es un día sin lluvia: se dice cuántos faltan
+        const conLluvia = weatherRaw.filter((d) => d.precipitation != null);
+        const rain = conLluvia.reduce((s, d) => s + Number(d.precipitation), 0);
+        const huecosDeLluvia = weatherRaw.length - conLluvia.length;
+        weatherLine = `Temp máx prom ${avgMax.toFixed(1)}°C, mín prom ${avgMin.toFixed(1)}°C, ` +
+          (conLluvia.length > 0
+            ? `lluvia acumulada ${rain.toFixed(1)}mm en la semana${huecosDeLluvia > 0 ? ` (falta el dato de ${huecosDeLluvia} día(s))` : ""}.`
+            : "sin datos de lluvia de la semana (no digas que no llovió).");
         // Día a día: permite relacionar el clima con la labor de cada día
         weatherDailyLines = weatherRaw.map((d: any) =>
-          `- ${d.date}: máx ${Number(d.temperatureMax ?? 0).toFixed(0)}°C, mín ${Number(d.temperatureMin ?? 0).toFixed(0)}°C, lluvia ${Number(d.precipitation ?? 0).toFixed(1)}mm`
+          `- ${d.date}: máx ${Number(d.temperatureMax ?? 0).toFixed(0)}°C, mín ${Number(d.temperatureMin ?? 0).toFixed(0)}°C, lluvia ${d.precipitation == null ? "sin dato" : `${Number(d.precipitation).toFixed(1)}mm`}`
         ).join("\n");
       }
 
@@ -387,6 +398,31 @@ export async function generateWeeklySummary(options?: { force?: boolean }): Prom
     }
   } catch (e) { console.log(`${TAG} Satelital no disponible:`, e); }
 
+  // Agua y evapotranspiración: un renglón por parcela a campo abierto, con el
+  // veredicto ya hecho por el sistema (el bloque completo va en el análisis de
+  // cada parcela). Los invernaderos no entran: `aguaParaElSemanal` los quita
+  // por su cuenta, además de que `activeParcels` ya viene sin ellos.
+  let waterLines: string[] = [];
+  let waterAguas: AguaDeParcela[] = [];
+  let waterSinMedicion = 0;
+  let waterFuera = 0;
+  try {
+    const { aguaParaElSemanal } = await import("./aguaParcela");
+    const agua = await aguaParaElSemanal(activeParcels.map((p) => p.id));
+    waterFuera = Math.max(0, agua.lineas.length - MAX_PARCELAS_DE_AGUA);
+    waterLines = agua.lineas.slice(0, MAX_PARCELAS_DE_AGUA);
+    waterAguas = agua.aguas.slice(0, MAX_PARCELAS_DE_AGUA);
+    waterSinMedicion = waterAguas.filter((a) => !a.real.ok).length;
+  } catch (e) { console.log(`${TAG} Agua no disponible:`, e); }
+  // Sin renglones no se manda la regla: se manda la orden de no hablar de agua
+  const waterBlock = waterLines.length > 0
+    ? [
+        ...waterLines,
+        ...(waterFuera > 0 ? [`(Hay ${waterFuera} parcela(s) más sin renglón aquí: no supongas nada de ellas.)`] : []),
+        REGLA_DE_AGUA_PARA_IA,
+      ].join("\n")
+    : "Sin mediciones de agua esta semana. No hables de ET real, de ETc ni de consumo de agua.";
+
   // Parcelas donde sí se está trabajando: la IA debe centrarse en ellas
   for (const a of [...weekActivities, ...upcomingActivities, ...overdueActivities]) {
     for (const nombre of parcelsByActivity[a.id] ?? []) parcelsWithActivityNames.add(nombre);
@@ -495,13 +531,16 @@ Guía para leer el NDVI en higo: menos de 0.2 es suelo desnudo o planta seca;
 0.2-0.4 vigor bajo (estrés, poda reciente o brotación incipiente); 0.4-0.6
 desarrollo medio; más de 0.6 follaje denso y sano.
 
+AGUA Y EVAPOTRANSPIRACIÓN POR PARCELA (solo campo abierto; ya calculado y juzgado por el sistema):
+${waterBlock}
+
 PARCELAS DONDE SE ESTÁ TRABAJANDO EN ESTE CICLO:
 ${parcelsWithActivityNames.size > 0 ? Array.from(parcelsWithActivityNames).join(", ") : "Ninguna con labores registradas"}
 
 COSECHA:
 ${harvestLine}
 ${greenhouseLines.length > 0 ? `
-INVERNADEROS (cultivo protegido: cada uno lleva SU PROPIO ciclo, independiente del ciclo del campo abierto; no tienen datos satelitales, así que no hables de su NDVI):
+INVERNADEROS (cultivo protegido: cada uno lleva SU PROPIO ciclo, independiente del ciclo del campo abierto; no tienen datos satelitales ni de evapotranspiración, así que no hables de su NDVI ni de su consumo de agua):
 ${greenhouseLines.join("\n")}
 Menciónalos en "Estado de las parcelas" por separado del campo abierto, con su propia etapa.
 ` : ""}
@@ -510,7 +549,7 @@ Escribe el panorama ejecutivo de la semana para el productor. Lo que tiene que c
 2) Qué se logró la semana pasada y qué quedó pendiente o atrasado (menciona parcelas por nombre). Recuerda: una parcela sin poda en este ciclo NO está atrasada, apenas va a comenzar.
 3) Cómo influyó el clima de la semana pasada en las labores realizadas (por ejemplo, si llovió el día de una aplicación).
 4) Cruza el pronóstico con las actividades planeadas: di explícitamente qué días convienen o NO convienen para cada labor programada (no aplicar fitosanitarios ni foliares antes de lluvia o con viento fuerte, ajustar riego si viene lluvia, aprovechar días secos para poda, etc.).
-5) Diagnóstico satelital concreto: para cada parcela con datos di CÓMO se ve y sobre todo DÓNDE. Nombra la zona débil tal como viene ("el noreste de Micaela está seco, NDVI 0.18, contra 0.55 del resto") y cruza esa zona con las labores: si ahí se regó hace poco puede ser falla de riego; si está recién podada, el vigor bajo es normal y NO es un problema. Si el reparto muestra buena parte del terreno bajo 0.2, dilo claro. Si el vigor es parejo, dilo también en vez de inventar problemas. Atiende además las notas de campo abiertas que sigan sin resolver.
+5) Diagnóstico satelital concreto: para cada parcela con datos di CÓMO se ve y sobre todo DÓNDE. Nombra la zona débil tal como viene ("el noreste de Micaela está seco, NDVI 0.18, contra 0.55 del resto") y cruza esa zona con las labores: si ahí se regó hace poco puede ser falla de riego; si está recién podada, el vigor bajo es normal y NO es un problema. Si el reparto muestra buena parte del terreno bajo 0.2, dilo claro. Si el vigor es parejo, dilo también en vez de inventar problemas. Si la parcela trae renglón de agua, di su veredicto tal como viene (con la fecha de la pasada) junto a su estado; las que gastan menos de lo que pedirían van primero. Atiende además las notas de campo abiertas que sigan sin resolver.
 6) 2 o 3 recomendaciones concretas y accionables para los próximos días.
 
 ESTRUCTURA (usa exactamente estos títulos, en este orden; si una sección no tiene nada que decir, dilo en una frase):
@@ -528,7 +567,8 @@ ${FORMATO_TEXTO}`;
     `${TAG} Contexto enviado a la IA (ciclo ${activeCycle?.name ?? "sin ciclo"}): ${done.length} labores realizadas, ${planned.length} planificadas de la semana, ` +
     `${upcomingActivities.length} próximas, ${overdueActivities.length} atrasadas, ${cycleNotes.length} notas del ciclo, ` +
     `${parcelsWithoutPoda.length} parcelas sin poda aún, ` +
-    `${weatherRaw.length} días de clima, ${forecastRaw.length} días de pronóstico, ${satelliteLines.length} parcelas con NDVI`
+    `${weatherRaw.length} días de clima, ${forecastRaw.length} días de pronóstico, ${satelliteLines.length} parcelas con NDVI, ` +
+    `${waterLines.length} parcelas con renglón de agua (${waterSinMedicion} sin medición)`
   );
 
   try {
@@ -541,6 +581,12 @@ ${FORMATO_TEXTO}`;
     }
     const content = respuesta.texto;
     const modelo = respuesta.modelo;
+
+    // Lo que el modelo escribió de agua tiene que estar en lo que se le mandó.
+    // Aquí no se reintenta (el resumen es largo y caro): queda registrado en el
+    // log y junto al resumen, para poder auditarlo.
+    const waterFaltas = waterLines.length > 0 ? revisarCifrasDeAgua(content, waterAguas) : [];
+    if (waterFaltas.length > 0) console.warn(`${TAG} Revisión de agua: la respuesta ${waterFaltas.join("; ")}`);
 
     const statsJson = JSON.stringify({
       cycleName: activeCycle?.name ?? null,
@@ -557,6 +603,9 @@ ${FORMATO_TEXTO}`;
       weatherDays: weatherRaw.length,
       forecastDays: forecastRaw.length,
       satelliteParcels: satelliteLines.length,
+      waterParcels: waterLines.length,
+      waterParcelsSinMedicion: waterSinMedicion,
+      waterFaltas,
       generatedAt: new Date().toISOString(),
     });
 
