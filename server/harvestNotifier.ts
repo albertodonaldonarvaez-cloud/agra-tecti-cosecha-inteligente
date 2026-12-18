@@ -17,7 +17,7 @@ interface HarvestConfig {
   enabled: boolean;
 }
 
-interface ParcelHarvestSummary {
+export interface ParcelHarvestSummary {
   parcelCode: string;
   parcelName: string;
   totalBoxes: number;
@@ -102,7 +102,7 @@ function getYesterdayMexico(): string {
 /**
  * Obtiene los datos de cosecha del día anterior por parcela
  */
-async function getYesterdayHarvest(): Promise<{ totals: ParcelHarvestSummary; parcels: ParcelHarvestSummary[]; date: string } | null> {
+export async function getYesterdayHarvest(): Promise<{ totals: ParcelHarvestSummary; parcels: ParcelHarvestSummary[]; date: string } | null> {
   const db = await getDb();
   if (!db) return null;
 
@@ -170,7 +170,7 @@ function formatDate(dateStr: string): string {
 /**
  * Construye el mensaje de resumen de cosecha
  */
-function buildHarvestMessage(data: { totals: ParcelHarvestSummary; parcels: ParcelHarvestSummary[]; date: string }): string {
+export function buildHarvestMessage(data: { totals: ParcelHarvestSummary; parcels: ParcelHarvestSummary[]; date: string }): string {
   const { totals, parcels, date } = data;
   const dateFormatted = formatDate(date);
 

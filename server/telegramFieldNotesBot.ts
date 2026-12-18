@@ -862,10 +862,6 @@ async function notifyGroupNewNote(folio: string, state: ConversationState) {
 
   const groupChatId = await getFieldNotesGroupChatId();
   console.log("[TG Bot] notifyGroupNewNote: groupChatId =", groupChatId);
-  if (!groupChatId) {
-    console.log("[TG Bot] notifyGroupNewNote: No hay groupChatId, abortando");
-    return;
-  }
 
   const db = await getDb();
   if (!db) return;
@@ -889,6 +885,13 @@ async function notifyGroupNewNote(folio: string, state: ConversationState) {
     `${state.data.photoBase64 ? "\n📸 Con foto" : ""}` +
     `${locationText}`;
 
+  // El mismo aviso al grupo de WhatsApp (Ajustes → WhatsApp); no espera ni falla por él
+  void import("./whatsappAvisos").then(({ espejo }) => espejo("notas", msg)).catch(() => {});
+
+  if (!groupChatId) {
+    console.log("[TG Bot] notifyGroupNewNote: No hay groupChatId, abortando");
+    return;
+  }
   await sendMessage(botToken, groupChatId, msg);
 
   // Si tiene foto, enviarla al grupo
@@ -1129,7 +1132,23 @@ export async function notifyNoteStatusChange(noteId: number, newStatus: string, 
 
 export async function notifyGroupNewNoteFromWeb(noteId: number, folio: string, description: string, category: string, severity: string, parcelName?: string, reporterName?: string, photoPath?: string): Promise<boolean> {
   console.log("[TG Bot] notifyGroupNewNoteFromWeb llamada para folio:", folio, "noteId:", noteId);
-  
+
+  const catInfo = CATEGORIES[category] || { label: category, emoji: "📋" };
+  const priorityLabels: Record<string, string> = { baja: "🟢 Baja", media: "🟡 Media", alta: "🟠 Alta", critica: "🔴 Crítica" };
+  const priorityText = priorityLabels[severity] || severity;
+
+  let msg = `🆕 <b>Nueva Nota de Campo</b>\n\n`;
+  msg += `📋 Folio: <b>${folio}</b>\n`;
+  msg += `${catInfo.emoji} ${catInfo.label}\n`;
+  msg += `⚡ Prioridad: ${priorityText}\n`;
+  if (parcelName) msg += `📍 Parcela: ${parcelName}\n`;
+  if (reporterName) msg += `👤 Reportó: ${reporterName}\n`;
+  msg += `\n📝 ${description.substring(0, 200)}\n`;
+  msg += `\n🌐 <i>Creada desde la web</i>`;
+
+  // El mismo aviso al grupo de WhatsApp (Ajustes → WhatsApp); no espera ni falla por él
+  void import("./whatsappAvisos").then(({ espejo }) => espejo("notas", msg)).catch(() => {});
+
   let botToken: string | null = null;
   try {
     botToken = await getBotToken();
@@ -1154,19 +1173,6 @@ export async function notifyGroupNewNoteFromWeb(noteId: number, folio: string, d
     console.log("[TG Bot] notifyGroupNewNoteFromWeb: No hay groupChatId, abortando");
     return false;
   }
-
-  const catInfo = CATEGORIES[category] || { label: category, emoji: "📋" };
-  const priorityLabels: Record<string, string> = { baja: "🟢 Baja", media: "🟡 Media", alta: "🟠 Alta", critica: "🔴 Crítica" };
-  const priorityText = priorityLabels[severity] || severity;
-
-  let msg = `🆕 <b>Nueva Nota de Campo</b>\n\n`;
-  msg += `📋 Folio: <b>${folio}</b>\n`;
-  msg += `${catInfo.emoji} ${catInfo.label}\n`;
-  msg += `⚡ Prioridad: ${priorityText}\n`;
-  if (parcelName) msg += `📍 Parcela: ${parcelName}\n`;
-  if (reporterName) msg += `👤 Reportó: ${reporterName}\n`;
-  msg += `\n📝 ${description.substring(0, 200)}\n`;
-  msg += `\n🌐 <i>Creada desde la web</i>`;
 
   try {
     const result = await sendMessage(botToken, groupChatId, msg);
@@ -1218,12 +1224,15 @@ export async function notifyAssignment(noteId: number, folio: string, descriptio
     const { getGlobalSetting } = await import("./globalSettings");
     const botToken = await getGlobalSetting("telegramBotToken");
     const groupChatId = await getGlobalSetting("telegramGroupChatId");
-    if (!botToken || !groupChatId) { console.log("[TG Bot] notifyAssignment: No hay botToken o groupChatId"); return false; }
 
     const sevEmojis: Record<string, string> = { baja: "🔵", media: "🟡", alta: "🟠", critica: "🔴" };
     const catEmojis: Record<string, string> = { arboles_mal_plantados: "🌳", plaga_enfermedad: "🐛", riego_drenaje: "💧", dano_mecanico: "⚠️", maleza: "🌿", fertilizacion: "🧪", suelo: "🏔️", infraestructura: "🏗️", fauna: "🐾", otro: "📝" };
 
     const msg = `👤 *NOTA ASIGNADA*\n\n📋 Folio: *${folio}*\n${catEmojis[category] || "📝"} Categoría: ${category.replace(/_/g, " ")}\n${sevEmojis[severity] || "🟡"} Prioridad: ${severity}\n\n📝 ${description.substring(0, 200)}${description.length > 200 ? "..." : ""}\n\n👤 Asignada a: *${assignedName}*\n👨‍💼 Asignó: ${assignerName}${parcelName ? `\n📍 Parcela: ${parcelName}` : ""}\n\n⏰ ${new Date().toLocaleString("es-MX", { timeZone: "America/Mexico_City" })}`;
+
+  // El mismo aviso al grupo de WhatsApp (Ajustes → WhatsApp); no espera ni falla por él
+  void import("./whatsappAvisos").then(({ espejo }) => espejo("notas", msg, "markdown")).catch(() => {});
+    if (!botToken || !groupChatId) { console.log("[TG Bot] notifyAssignment: No hay botToken o groupChatId"); return false; }
 
     const url = `https://api.telegram.org/bot${botToken}/sendMessage`;
     const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: groupChatId, text: msg, parse_mode: "Markdown" }) });
@@ -1241,12 +1250,15 @@ export async function notifyStatusChange(noteId: number, folio: string, newStatu
     const { getGlobalSetting } = await import("./globalSettings");
     const botToken = await getGlobalSetting("telegramBotToken");
     const groupChatId = await getGlobalSetting("telegramGroupChatId");
-    if (!botToken || !groupChatId) return false;
 
     const statusEmojis: Record<string, string> = { abierta: "🔴", en_revision: "👁️", en_progreso: "🔄", resuelta: "✅", descartada: "❌" };
     const statusLabels: Record<string, string> = { abierta: "Abierta", en_revision: "En revisión", en_progreso: "En progreso", resuelta: "Resuelta", descartada: "Descartada" };
 
     const msg = `${statusEmojis[newStatus] || "📋"} *CAMBIO DE ESTADO*\n\n📋 Folio: *${folio}*\n📊 Nuevo estado: *${statusLabels[newStatus] || newStatus}*\n👤 Cambió: ${changerName}${resolutionNotes ? `\n💬 Notas: ${resolutionNotes.substring(0, 200)}` : ""}\n\n⏰ ${new Date().toLocaleString("es-MX", { timeZone: "America/Mexico_City" })}`;
+
+  // El mismo aviso al grupo de WhatsApp (Ajustes → WhatsApp); no espera ni falla por él
+  void import("./whatsappAvisos").then(({ espejo }) => espejo("notas", msg, "markdown")).catch(() => {});
+    if (!botToken || !groupChatId) return false;
 
     const url = `https://api.telegram.org/bot${botToken}/sendMessage`;
     const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: groupChatId, text: msg, parse_mode: "Markdown" }) });

@@ -113,3 +113,36 @@ describe("explicarError", () => {
     expect(e.detalle).toBe("DeepSeek respondió 422: Bad param");
   });
 });
+
+describe("respuesta rápida (el bot de WhatsApp)", () => {
+  it("usa Flash, apaga el razonamiento y no prueba otro modelo si falla", async () => {
+    const cuerpos: any[] = [];
+    const deps: DependenciasIA = {
+      fetch: (async (_url: any, init: any) => {
+        cuerpos.push(JSON.parse(init.body));
+        return error(503, "ocupado");
+      }) as any,
+      clave: async () => ({ key: "sk-prueba" }),
+    };
+    const r = await pedirADeepSeek({ ...PETICION, rapida: true, maxTokens: 400 }, deps);
+    expect(r.ok).toBe(false);
+    expect(cuerpos).toHaveLength(1);
+    expect(cuerpos[0].model).toBe(MODELO_RESPALDO);
+    expect(cuerpos[0].thinking).toEqual({ type: "disabled" });
+    expect(cuerpos[0].max_tokens).toBe(400);
+  });
+
+  it("sin la opción, la petición queda como siempre: sin el campo thinking", async () => {
+    const cuerpos: any[] = [];
+    const deps: DependenciasIA = {
+      fetch: (async (_url: any, init: any) => {
+        cuerpos.push(JSON.parse(init.body));
+        return ok("listo");
+      }) as any,
+      clave: async () => ({ key: "sk-prueba" }),
+    };
+    await pedirADeepSeek(PETICION, deps);
+    expect(cuerpos[0].model).toBe(MODELO_IA);
+    expect("thinking" in cuerpos[0]).toBe(false);
+  });
+});

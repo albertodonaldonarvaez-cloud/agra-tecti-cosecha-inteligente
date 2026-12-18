@@ -33,6 +33,11 @@ export const MODELO_IA = "deepseek-v4-pro";
  * Si Pro falla —se cae, tarda demasiado, o DeepSeek lo vuelve a renombrar—
  * se intenta una vez con Flash antes de rendirse. Un análisis un poco menos
  * fino es mejor que una pantalla diciendo que no hubo análisis.
+ *
+ * (Diciembre de 2026: la API solo acepta "deepseek-flash" y "deepseek-v4-pro".
+ * DeepSeek anunció que retirará V4-Pro cuando salga V4.1-Pro, sin fecha; el
+ * día que lo haga, el 400 por modelo cae aquí al respaldo sin romper nada.
+ * Flash es también el modelo de las respuestas rápidas del bot de WhatsApp.)
  */
 export const MODELO_RESPALDO = "deepseek-flash";
 
@@ -130,7 +135,18 @@ export interface PeticionIA {
   json?: boolean;
   maxTokens?: number;
   temperatura?: number;
+  /**
+   * Respuesta RÁPIDA y corta (el bot de WhatsApp): el modelo Flash sin
+   * razonamiento. En la API actual el razonamiento viene encendido por omisión
+   * en los dos modelos; apagado, no gasta tokens pensando, contesta en un par
+   * de segundos y la temperatura vuelve a tener efecto (con él encendido se
+   * ignora). Sin respaldo y con espera corta: quien pregunta está esperando.
+   */
+  rapida?: boolean;
 }
+
+/** Lo que tarda como mucho una respuesta rápida */
+const ESPERA_RAPIDA_MS = 30_000;
 
 export type RespuestaIA =
   | { ok: true; texto: string; modelo: string }
@@ -198,6 +214,7 @@ async function intentar(
         max_tokens: p.maxTokens ?? MAX_TOKENS_POR_DEFECTO,
         temperature: p.temperatura ?? 0.3,
         ...(p.json ? { response_format: { type: "json_object" } } : {}),
+        ...(p.rapida ? { thinking: { type: "disabled" } } : {}),
       }),
       signal: AbortSignal.timeout(esperaMs),
     });
@@ -262,6 +279,11 @@ export async function pedirADeepSeek(p: PeticionIA, deps: DependenciasIA = DEPEN
   if (!key) {
     console.log(`${p.etiqueta} Sin análisis de IA: ${motivo}`);
     return { ok: false, sinClave: true, detalle: motivo || "No hay clave de DeepSeek configurada" };
+  }
+
+  if (p.rapida) {
+    const r = await intentar(MODELO_RESPALDO, p, key, ESPERA_RAPIDA_MS, deps);
+    return r.ok ? r : { ok: false, sinClave: false, detalle: r.detalle };
   }
 
   const principal = await intentar(MODELO_IA, p, key, ESPERA_PRINCIPAL_MS, deps);

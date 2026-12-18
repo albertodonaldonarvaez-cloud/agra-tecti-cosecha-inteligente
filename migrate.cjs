@@ -169,6 +169,37 @@ async function migrate() {
       console.error('[Migration] 0034 (agua y evapotranspiracion con Landsat) fallo:', err.message);
     }
 
+    // ── WhatsApp por OpenWA (0036) ───────────────────────────────
+    // Una tabla nueva de una sola fila, en su propio try. Sin fila, WhatsApp
+    // queda apagado y Telegram sigue igual que siempre. La llave de OpenWA y
+    // el secreto del webhook van cifrados (los cifra el servidor).
+    try {
+      await conn.query(`CREATE TABLE IF NOT EXISTS whatsappConfig (
+        id INT NOT NULL PRIMARY KEY,
+        url VARCHAR(255) NULL,
+        apiKeyEnc VARCHAR(1024) NULL,
+        sessionId VARCHAR(80) NULL,
+        groupChatId VARCHAR(100) NULL,
+        groupName VARCHAR(255) NULL,
+        enabled TINYINT(1) NOT NULL DEFAULT 0,
+        avisoCosecha TINYINT(1) NOT NULL DEFAULT 1,
+        horaCosecha INT NOT NULL DEFAULT 7,
+        minutoCosecha INT NOT NULL DEFAULT 0,
+        avisoNotas TINYINT(1) NOT NULL DEFAULT 1,
+        avisoSemanal TINYINT(1) NOT NULL DEFAULT 1,
+        avisoSincronizacion TINYINT(1) NOT NULL DEFAULT 0,
+        responder TINYINT(1) NOT NULL DEFAULT 1,
+        numerosAutorizados TEXT NULL,
+        webhookId VARCHAR(80) NULL,
+        webhookSecretEnc VARCHAR(512) NULL,
+        webhookUrl VARCHAR(255) NULL,
+        updatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      )`);
+      console.log('[Migration] 0036 (WhatsApp por OpenWA) OK');
+    } catch (err) {
+      console.error('[Migration] 0036 (WhatsApp por OpenWA) fallo:', err.message);
+    }
+
     // Obtener columnas actuales de la tabla users con info de DEFAULT
     const [cols] = await conn.query(
       "SELECT COLUMN_NAME, COLUMN_DEFAULT, IS_NULLABLE, DATA_TYPE, COLUMN_TYPE, EXTRA FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' ORDER BY ORDINAL_POSITION"

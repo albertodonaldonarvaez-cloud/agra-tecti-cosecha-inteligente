@@ -661,6 +661,87 @@ export const appRouter = router({
     }),
   }),
 
+  // WhatsApp por OpenWA: los mismos avisos de Telegram al grupo de WhatsApp y
+  // un bot sencillo que contesta cómo va la cosecha. Solo administradores: aquí
+  // se guarda la llave del gateway (cifrada; nunca vuelve a la pantalla).
+  whatsapp: router({
+    getConfig: adminProcedure.query(async () => {
+      const { leerConfig } = await import("./whatsapp");
+      return leerConfig();
+    }),
+
+    saveConfig: adminProcedure
+      .input(z.object({
+        url: z.string().max(255).optional(),
+        llave: z.string().max(300).optional(),
+        sessionId: z.string().max(80).optional(),
+        grupoId: z.string().max(100).optional(),
+        grupoNombre: z.string().max(255).optional(),
+        activo: z.boolean().optional(),
+        avisoCosecha: z.boolean().optional(),
+        horaCosecha: z.number().int().min(0).max(23).optional(),
+        minutoCosecha: z.number().int().min(0).max(59).optional(),
+        avisoNotas: z.boolean().optional(),
+        avisoSemanal: z.boolean().optional(),
+        avisoSincronizacion: z.boolean().optional(),
+        responder: z.boolean().optional(),
+        numerosAutorizados: z.string().max(4000).optional(),
+      }))
+      .mutation(async ({ input }) => {
+        const { guardarConfig } = await import("./whatsapp");
+        const r = await guardarConfig(input);
+        if (!r.ok) throw new TRPCError({ code: "BAD_REQUEST", message: r.msg || "No se pudo guardar" });
+        return { ok: true };
+      }),
+
+    sesiones: adminProcedure.query(async () => {
+      const { sesiones } = await import("./whatsapp");
+      return sesiones();
+    }),
+
+    estado: adminProcedure.query(async () => {
+      const { estado } = await import("./whatsapp");
+      return estado();
+    }),
+
+    grupos: adminProcedure.query(async () => {
+      const { grupos } = await import("./whatsapp");
+      return grupos();
+    }),
+
+    /** Un mensaje de prueba al grupo elegido */
+    probar: adminProcedure.mutation(async () => {
+      const { leerConfig, enviarTexto } = await import("./whatsapp");
+      const c = await leerConfig();
+      if (!c.grupoId) throw new TRPCError({ code: "BAD_REQUEST", message: "Elige primero el grupo de WhatsApp" });
+      const r = await enviarTexto(
+        c.grupoId,
+        "✅ *Agra Tec-Ti · Cosecha*\nA este grupo llegarán los avisos de la cosecha. Escriban *ayuda* para ver lo que puedo contestar.",
+        "prueba",
+      );
+      if (!r.ok) throw new TRPCError({ code: "BAD_REQUEST", message: r.msg || "No salió el mensaje" });
+      return { ok: true };
+    }),
+
+    /** El resumen de cosecha de ayer, ahora, al grupo */
+    probarCosecha: adminProcedure.mutation(async () => {
+      const { enviarResumenDeCosecha } = await import("./whatsappAvisos");
+      const r = await enviarResumenDeCosecha();
+      if (!r.ok) throw new TRPCError({ code: "BAD_REQUEST", message: r.msg || "No salió el resumen" });
+      return { ok: true };
+    }),
+
+    /** Que OpenWA avise aquí de los mensajes que llegan (para que el bot conteste) */
+    conectarWebhook: adminProcedure
+      .input(z.object({ url: z.string().max(255) }))
+      .mutation(async ({ input }) => {
+        const { conectarWebhook } = await import("./whatsapp");
+        const r = await conectarWebhook(input.url);
+        if (!r.ok) throw new TRPCError({ code: "BAD_REQUEST", message: r.msg || "No se pudo conectar" });
+        return { ok: true };
+      }),
+  }),
+
   // Agua y evapotranspiración: lo que pide el clima (ET0), la demanda de la
   // higuera (ETc) y lo que la parcela usó de verdad (ET real, con el térmico
   // de Landsat). SOLO campo abierto: los invernaderos se quitan en el servidor,

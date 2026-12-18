@@ -353,14 +353,25 @@ function buildSyncMessage(summary: SyncSummary, issues: DatabaseIssues | null): 
  */
 export async function sendSyncNotification(summary: SyncSummary): Promise<boolean> {
   const config = await getTelegramConfig();
-  if (!config) {
+  // ¿Lo quiere también el grupo de WhatsApp? (Ajustes → WhatsApp; apagado de fábrica)
+  let aWhatsApp = false;
+  try {
+    const { leerConfig } = await import("./whatsapp");
+    const wa = await leerConfig();
+    aWhatsApp = wa.activo && wa.avisoSincronizacion && !!wa.grupoId;
+  } catch { /* sin WhatsApp */ }
+
+  if (!config && !aWhatsApp) {
     console.log("[Telegram] No configurado, omitiendo notificación");
     return false;
   }
 
   const issues = await getDatabaseIssues();
   const message = buildSyncMessage(summary, issues);
+  // Sin esperarlo: WhatsApp nunca detiene ni tumba el aviso de Telegram
+  if (aWhatsApp) void import("./whatsappAvisos").then(({ espejo }) => espejo("sincronizacion", message)).catch(() => {});
 
+  if (!config) return false;
   return await sendTelegramMessage(config, message);
 }
 

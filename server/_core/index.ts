@@ -38,6 +38,22 @@ async function startServer() {
   const app = express();
   const server = createServer(app);
   // Configure body parser with larger size limit for file uploads
+  // Lo que llega por WhatsApp (OpenWA). Va ANTES de express.json: la firma es
+  // sobre los bytes exactos del cuerpo, y una vez leído como JSON ya no se puede
+  // comprobar. Contesta de inmediato y atiende después.
+  app.post("/api/webhooks/whatsapp", express.raw({ type: "*/*", limit: "2mb" }), async (req, res) => {
+    try {
+      const { recibirWebhook } = await import("../whatsappBot");
+      const crudo = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const r = await recibirWebhook(crudo, req.headers as Record<string, unknown>);
+      res.status(r.status).json({ ok: r.status < 400 });
+      if (r.despues) r.despues().catch((e) => console.error("[WhatsApp bot] error:", e?.message || e));
+    } catch (e: any) {
+      console.error("[WhatsApp bot] webhook:", e?.message || e);
+      if (!res.headersSent) res.status(500).json({ ok: false });
+    }
+  });
+
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
   // Cookie parser for authentication
@@ -835,6 +851,13 @@ async function startServer() {
     // Agua y evapotranspiración (solo campo abierto): el clima con su ET0 y las
     // pasadas térmicas de Landsat. Va aparte del satélite de vigor: cada parte
     // tiene su propia compuerta y un tropiezo de una no toca a la otra
+    // Los avisos por WhatsApp (el resumen diario de cosecha, a su propia hora)
+    import("../whatsappAvisos").then(({ startWhatsAppAvisos }) => {
+      startWhatsAppAvisos();
+    }).catch((err) => {
+      console.error("Error al iniciar WhatsAppAvisos:", err);
+    });
+
     import("../landsatSync").then(({ startAguaAutoSync }) => {
       startAguaAutoSync();
     }).catch((err) => {

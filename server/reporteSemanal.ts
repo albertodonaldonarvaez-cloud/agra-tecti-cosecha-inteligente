@@ -498,6 +498,13 @@ export async function enviarReporteSemanal(opciones?: {
       });
       correos.push({ tipo: "telegram", ok: t.ok, error: t.error });
     }
+
+    // El mismo mensaje al grupo de WhatsApp, si está encendido allá (no en una prueba)
+    if (!opciones?.soloA) {
+      const { mensajeDeActividades } = await import("./telegramSemanal");
+      const { espejo } = await import("./whatsappAvisos");
+      void espejo("semanal", mensajeDeActividades({ periodo: semana, summary: datos.summary, ai: datos.ai }));
+    }
   } catch (e: any) {
     const error = String(e?.message || e).slice(0, 300);
     console.error(`${TAG} Falló el reporte de actividades:`, error);

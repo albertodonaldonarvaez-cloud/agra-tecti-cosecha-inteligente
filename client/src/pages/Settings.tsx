@@ -9,6 +9,7 @@ import { getLoginUrl } from "@/const";
 import { trpc } from "@/lib/trpc";
 import { Settings as SettingsIcon, Upload, RefreshCw, AlertTriangle, FileSpreadsheet, MapPin, Save, Clock, Timer, CheckCircle, XCircle, Zap, Send, MessageCircle, Eye, EyeOff, Plane, Link2, Unlink, Wheat, ClipboardList, Loader2, ImageDown, HardDrive, Mail, AtSign, KeyRound, Copy, Trash2, Terminal, Map as MapIcon } from "lucide-react";
 import LocationMapPicker from "@/components/LocationMapPicker";
+import { WhatsAppSection } from "@/components/WhatsAppSection";
 import { leerArchivoDeParcelas } from "@/lib/kml";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -505,6 +506,9 @@ export default function Settings() {
 
           {/* Notificaciones de Notas de Campo */}
           <FieldNotesTelegramSection />
+
+          {/* WhatsApp: los mismos avisos y un bot sencillo */}
+          <WhatsAppSection />
 
           {/* WebODM */}
           <WebODMSection />

@@ -1264,4 +1264,33 @@ export const landsatPasadas = mysqlTable("landsatPasadas", {
 });
 
 export type ClimaDiario = typeof climaDiario.$inferSelect;
+
+// ══════════════════════════════════════
+// WHATSAPP POR OPENWA (una sola fila, id = 1)
+// ══════════════════════════════════════
+// La crea migrate.cjs (bloque 0036); se lee y escribe con SQL directo desde
+// server/whatsapp.ts. La llave y el secreto del webhook van cifrados.
+export const whatsappConfig = mysqlTable("whatsappConfig", {
+  id: int("id").primaryKey(),
+  url: varchar("url", { length: 255 }),
+  apiKeyEnc: varchar("apiKeyEnc", { length: 1024 }),
+  sessionId: varchar("sessionId", { length: 80 }),
+  // El grupo al que llegan los avisos y donde el bot contesta palabras clave
+  groupChatId: varchar("groupChatId", { length: 100 }),
+  groupName: varchar("groupName", { length: 255 }),
+  enabled: boolean("enabled").default(false).notNull(),
+  avisoCosecha: boolean("avisoCosecha").default(true).notNull(),
+  horaCosecha: int("horaCosecha").default(7).notNull(),
+  minutoCosecha: int("minutoCosecha").default(0).notNull(),
+  avisoNotas: boolean("avisoNotas").default(true).notNull(),
+  avisoSemanal: boolean("avisoSemanal").default(true).notNull(),
+  avisoSincronizacion: boolean("avisoSincronizacion").default(false).notNull(),
+  // Que el bot conteste a quien le escribe (los números de la lista y el grupo)
+  responder: boolean("responder").default(true).notNull(),
+  numerosAutorizados: text("numerosAutorizados"),
+  webhookId: varchar("webhookId", { length: 80 }),
+  webhookSecretEnc: varchar("webhookSecretEnc", { length: 512 }),
+  webhookUrl: varchar("webhookUrl", { length: 255 }),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
 export type LandsatPasada = typeof landsatPasadas.$inferSelect;
